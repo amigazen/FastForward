@@ -1,0 +1,84 @@
+#
+# FastForward Source/makefile.gcc
+#
+# Cross-build of the LoadSeg plugin binaries and (optionally) the
+# engine + Play example using vbcc / amiga-gcc. Run from the Source/
+# directory.
+#
+#   make              # everything (plugins, library, Play)
+#   make plugins      # just the plugin files
+#   make library      # just fastforward.library
+#   make Play         # just the example app
+#
+
+CC      = m68k-amigaos-gcc
+LD      = m68k-amigaos-gcc
+AR      = m68k-amigaos-ar
+CFLAGS  = -O2 -fomit-frame-pointer -msmall-code -noixemul -Iinclude
+LDFLAGS = -nostdlib -noixemul
+RM      = rm -f
+
+LIBOBJS  = library/StartUp.o
+LIBOBJS += library/LibInit.o
+LIBOBJS += library/ff_lib.o
+LIBOBJS += library/ff_registry.o
+LIBOBJS += library/ff_loader.o
+LIBOBJS += library/ff_pipeline.o
+LIBOBJS += library/ff_graph.o
+LIBOBJS += library/ff_movie.o
+LIBOBJS += library/ff_clock.o
+LIBOBJS += library/ff_event.o
+LIBOBJS += library/ff_callback_sink.o
+LIBOBJS += library/ff_sniff.o
+LIBOBJS += library/ff_buffer.o
+LIBOBJS += library/ff_pool.o
+LIBOBJS += library/ff_task.o
+LIBOBJS += library/ff_host.o
+LIBOBJS += library/ff_c2p.o
+LIBOBJS += library/ff_builtin.o
+LIBOBJS += library/ff_probe.o
+LIBOBJS += library/ff_thumbnail.o
+LIBOBJS += library/ff_error.o
+LIBOBJS += library/ff_client.o
+LIBOBJS += library/ff_time.o
+LIBOBJS += library/ff_metadata.o
+LIBOBJS += plugins/file_source.o
+LIBOBJS += plugins/mem_source.o
+LIBOBJS += plugins/pcm_demux.o
+LIBOBJS += plugins/pcm_codec.o
+LIBOBJS += plugins/ahi_sink.o
+
+PLUGINS  = plugins/file.source
+PLUGINS += plugins/pcm.demux
+PLUGINS += plugins/pcm.codec
+PLUGINS += plugins/ahi.sink
+
+all: library plugins Play
+
+library: fastforward.library
+
+fastforward.library: $(LIBOBJS)
+	$(LD) $(LDFLAGS) $^ -o $@
+
+Play: play/play.o fastforward.library
+	$(LD) $(LDFLAGS) play/play.o -o $@ -L. -lfastforward
+
+plugins: $(PLUGINS)
+
+plugins/file.source: plugins/file_source_extheader.o plugins/file_source.o
+	$(LD) $(LDFLAGS) $^ -o $@
+
+plugins/pcm.demux: plugins/pcm_demux_extheader.o plugins/pcm_demux.o
+	$(LD) $(LDFLAGS) $^ -o $@
+
+plugins/pcm.codec: plugins/pcm_codec_extheader.o plugins/pcm_codec.o
+	$(LD) $(LDFLAGS) $^ -o $@
+
+plugins/ahi.sink: plugins/ahi_sink_extheader.o plugins/ahi_sink.o
+	$(LD) $(LDFLAGS) $^ -o $@
+
+%.o: %.c
+	$(CC) $(CFLAGS) -c $< -o $@
+
+clean:
+	$(RM) library/*.o play/*.o plugins/*.o $(PLUGINS) fastforward.library Play

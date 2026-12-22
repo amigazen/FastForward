@@ -1,0 +1,139 @@
+#
+# FastForward parent smakefile (AmigaOS 3, SAS/C 6.x).
+#
+# Builds the whole tree from Source/. Child smakefiles in library/,
+# plugins/ and play/ are self-contained alternative entry points if you
+# only want to build one piece.
+#
+# Targets:
+#   all       (default)  fastforward.library + Play + Examine + plugins
+#   library              fastforward.library only
+#   play                 Play only (depends on library)
+#   examine              Examine media inspector only (depends on library)
+#   plugins              the LoadSeg plugin binaries
+#   test                 TestFastForward harness (depends on library)
+#   clean                sweep object/output across the whole tree
+#
+# Run from Source/:
+#   1> smake
+#
+
+CC      = sc
+LD      = slink
+INCDIR  = include
+CFLAGS  = nostackcheck strmerge ignore=315 INCLUDEDIR $(INCDIR)
+
+LIB     = fastforward.library
+PLAY    = Play
+EXAMINE = Examine
+
+# Engine objects (compiled in place under library/)
+LIBOBJS = library/StartUp.o
+LIBOBJS = $(LIBOBJS) library/LibInit.o
+LIBOBJS = $(LIBOBJS) library/ff_lib.o
+LIBOBJS = $(LIBOBJS) library/ff_registry.o
+LIBOBJS = $(LIBOBJS) library/ff_loader.o
+LIBOBJS = $(LIBOBJS) library/ff_pipeline.o
+LIBOBJS = $(LIBOBJS) library/ff_graph.o
+LIBOBJS = $(LIBOBJS) library/ff_movie.o
+LIBOBJS = $(LIBOBJS) library/ff_clock.o
+LIBOBJS = $(LIBOBJS) library/ff_event.o
+LIBOBJS = $(LIBOBJS) library/ff_callback_sink.o
+LIBOBJS = $(LIBOBJS) library/ff_sniff.o
+LIBOBJS = $(LIBOBJS) library/ff_buffer.o
+LIBOBJS = $(LIBOBJS) library/ff_pool.o
+LIBOBJS = $(LIBOBJS) library/ff_task.o
+LIBOBJS = $(LIBOBJS) library/ff_host.o
+LIBOBJS = $(LIBOBJS) library/ff_c2p.o
+LIBOBJS = $(LIBOBJS) library/ff_builtin.o
+LIBOBJS = $(LIBOBJS) library/ff_probe.o
+LIBOBJS = $(LIBOBJS) library/ff_thumbnail.o
+LIBOBJS = $(LIBOBJS) library/ff_error.o
+LIBOBJS = $(LIBOBJS) library/ff_client.o
+LIBOBJS = $(LIBOBJS) library/ff_time.o
+LIBOBJS = $(LIBOBJS) library/ff_metadata.o
+
+# Plugin objects (also compiled into the engine for built-in coverage)
+PLUGOBJS = plugins/file_source.o
+PLUGOBJS = $(PLUGOBJS) plugins/mem_source.o
+PLUGOBJS = $(PLUGOBJS) plugins/pcm_demux.o
+PLUGOBJS = $(PLUGOBJS) plugins/pcm_codec.o
+PLUGOBJS = $(PLUGOBJS) plugins/ahi_sink.o
+
+# Plugin binaries. The extension is the plugin kind, Amiga-style:
+# file.source, pcm.demux, pcm.codec, ahi.sink.
+PLUGINS = plugins/file.source
+PLUGINS = $(PLUGINS) plugins/pcm.demux
+PLUGINS = $(PLUGINS) plugins/pcm.codec
+PLUGINS = $(PLUGINS) plugins/ahi.sink
+
+all: $(LIB) $(PLAY) $(EXAMINE) $(PLUGINS)
+
+library: $(LIB)
+play: $(PLAY)
+examine: $(EXAMINE)
+plugins: $(PLUGINS)
+test: $(LIB) test_prg/TestFastForward
+
+# ---- engine ------------------------------------------------------------
+
+$(LIB): $(LIBOBJS) $(PLUGOBJS)
+	$(LD) $(LIBOBJS) $(PLUGOBJS) SC SD ND TO $@
+
+# ---- Play example ------------------------------------------------------
+
+$(PLAY): play/play.o $(LIB)
+	$(LD) play/play.o LIB $(LIB) SC SD ND TO $@
+
+# ---- Examine media inspector ------------------------------------------
+
+$(EXAMINE): examine/examine.o $(LIB)
+	$(LD) examine/examine.o LIB $(LIB) SC SD ND TO $@
+
+# ---- LoadSeg plugin binaries -------------------------------------------
+
+plugins/file.source: plugins/file_source_extheader.o plugins/file_source.o
+	$(LD) plugins/file_source_extheader.o \
+	      plugins/file_source.o \
+	      SC SD ND TO $@
+
+plugins/pcm.demux: plugins/pcm_demux_extheader.o plugins/pcm_demux.o
+	$(LD) plugins/pcm_demux_extheader.o \
+	      plugins/pcm_demux.o \
+	      SC SD ND TO $@
+
+plugins/pcm.codec: plugins/pcm_codec_extheader.o plugins/pcm_codec.o
+	$(LD) plugins/pcm_codec_extheader.o \
+	      plugins/pcm_codec.o \
+	      SC SD ND TO $@
+
+plugins/ahi.sink: plugins/ahi_sink_extheader.o plugins/ahi_sink.o
+	$(LD) plugins/ahi_sink_extheader.o \
+	      plugins/ahi_sink.o \
+	      SC SD ND TO $@
+
+# ---- TestFastForward harness ------------------------------------------
+#
+# Built against the public LVOs only - it OpenLibrary()s fastforward.library
+# at runtime, so it does NOT depend on $(LIBOBJS). The library binary
+# must already be installed in LIBS: (or copied to //LIBS by the engine
+# rule above) before running the harness.
+
+test_prg/TestFastForward: test_prg/TestFastForward.o
+	$(LD) sc:lib/c.o test_prg/TestFastForward.o \
+	      TO $@ LIB sc:c/sc.lib LIB:amiga.lib SC SD ND
+
+# ---- generic compile rule ---------------------------------------------
+
+%.o: %.c
+	$(CC) $(CFLAGS) OBJECTNAME $@ $<
+
+clean:
+	delete force quiet library/#?.o
+	delete force quiet play/#?.o
+	delete force quiet examine/#?.o
+	delete force quiet plugins/#?.o
+	delete force quiet test_prg/#?.o
+	delete force quiet $(LIB) $(PLAY) $(EXAMINE)
+	delete force quiet $(PLUGINS)
+	delete force quiet test_prg/TestFastForward

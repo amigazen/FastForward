@@ -1,0 +1,126 @@
+==id $Id: fastforward_lib.sfd,v 1.0 2026/12/19 $
+* fastforward.library LVO interface - the single source of truth.
+*
+* Regenerate the derived headers after any change:
+*   python3 tools/genlvo.py            (from Source/)
+* which writes include/clib/fastforward_protos.h,
+* include/pragmas/fastforward_pragmas.h and library/ff_lvo.h.
+* The NDK's sfdc can also consume this file for inline / stub builds.
+*
+* ABI v1 freeze: from the first public release on, functions are only
+* ever appended before ==end; never reorder, remove or change registers.
+==base _FastForwardBase
+==basetype struct Library *
+==libname fastforward.library
+==bias 30
+==public
+==include <exec/types.h>
+==include <utility/tagitem.h>
+==include <libraries/fastforward.h>
+==include <fastforward/ff_c2p.h>
+* ----- Plugin registry / log level / discovery
+LONG LoadFFPlugins(CONST_STRPTR dir) (a0)
+VOID UnloadFFPlugins() ()
+VOID SetFFLogLevel(ULONG level) (d0)
+* ----- Movie API (high-level)
+struct FFMovie * OpenFFMovieA(struct TagItem * tags) (a0)
+==varargs
+struct FFMovie * OpenFFMovie(Tag tag1, ...) (a0)
+VOID CloseFFMovie(struct FFMovie * movie) (a0)
+LONG PlayFFMovie(struct FFMovie * movie) (a0)
+LONG PauseFFMovie(struct FFMovie * movie) (a0)
+LONG StopFFMovie(struct FFMovie * movie) (a0)
+LONG SeekFFMovie(struct FFMovie * movie, const struct FFTime * time, ULONG flags) (a0,a1,d0)
+VOID GetFFMoviePosition(struct FFMovie * movie, struct FFTime * time) (a0,a1)
+VOID GetFFMovieDuration(struct FFMovie * movie, struct FFTime * time) (a0,a1)
+ULONG GetFFMovieState(struct FFMovie * movie) (a0)
+ULONG GetFFMovieSignalMask(struct FFMovie * movie) (a0)
+LONG PollFFMovieEvent(struct FFMovie * movie, struct FFEvent * event) (a0,a1)
+LONG GetFFMovieAttrsA(struct FFMovie * movie, struct TagItem * tags) (a0,a1)
+==varargs
+LONG GetFFMovieAttrs(struct FFMovie * movie, Tag tag1, ...) (a0,a1)
+LONG SetFFMovieAttrsA(struct FFMovie * movie, struct TagItem * tags) (a0,a1)
+==varargs
+LONG SetFFMovieAttrs(struct FFMovie * movie, Tag tag1, ...) (a0,a1)
+ULONG GetFFTrackCount(struct FFMovie * movie) (a0)
+struct FFTrack * GetFFTrack(struct FFMovie * movie, ULONG index) (a0,d0)
+LONG GetFFTrackAttrsA(struct FFTrack * track, struct TagItem * tags) (a0,a1)
+==varargs
+LONG GetFFTrackAttrs(struct FFTrack * track, Tag tag1, ...) (a0,a1)
+LONG SetFFTrackAttrsA(struct FFTrack * track, struct TagItem * tags) (a0,a1)
+==varargs
+LONG SetFFTrackAttrs(struct FFTrack * track, Tag tag1, ...) (a0,a1)
+* ----- Graph / Element / Pad (low-level)
+struct FFGraph * CreateFFGraphA(struct TagItem * tags) (a0)
+==varargs
+struct FFGraph * CreateFFGraph(Tag tag1, ...) (a0)
+VOID DeleteFFGraph(struct FFGraph * graph) (a0)
+struct FFElement * NewFFElementA(struct FFGraph * graph, struct TagItem * tags) (a0,a1)
+==varargs
+struct FFElement * NewFFElement(struct FFGraph * graph, Tag tag1, ...) (a0,a1)
+VOID DisposeFFElement(struct FFElement * element) (a0)
+struct FFPad * GetFFElementPad(struct FFElement * element, CONST_STRPTR name) (a0,a1)
+LONG LinkFFPads(struct FFPad * src, struct FFPad * dst) (a0,a1)
+LONG UnlinkFFPad(struct FFPad * pad) (a0)
+LONG RunFFGraph(struct FFGraph * graph) (a0)
+VOID StopFFGraph(struct FFGraph * graph) (a0)
+LONG SetFFElementAttrsA(struct FFElement * element, struct TagItem * tags) (a0,a1)
+==varargs
+LONG SetFFElementAttrs(struct FFElement * element, Tag tag1, ...) (a0,a1)
+struct FFGraph * BuildFFGraphFromFileA(CONST_STRPTR path, struct TagItem * tags) (a0,a1)
+==varargs
+struct FFGraph * BuildFFGraphFromFile(CONST_STRPTR path, Tag tag1, ...) (a0,a1)
+struct FFElement * NewFFCallbackSinkA(struct FFGraph * graph, struct FFCallbacks * cb, struct TagItem * tags) (a0,a1,a2)
+==varargs
+struct FFElement * NewFFCallbackSink(struct FFGraph * graph, struct FFCallbacks * cb, Tag tag1, ...) (a0,a1,a2)
+* ----- Clock (all times are struct FFTime, signed 64-bit microseconds)
+struct FFClock * CreateFFClockA(struct TagItem * tags) (a0)
+==varargs
+struct FFClock * CreateFFClock(Tag tag1, ...) (a0)
+VOID DeleteFFClock(struct FFClock * clock) (a0)
+VOID GetFFClockTime(struct FFClock * clock, struct FFTime * time) (a0,a1)
+LONG SetFFClockTime(struct FFClock * clock, const struct FFTime * time) (a0,a1)
+LONG StartFFClock(struct FFClock * clock) (a0)
+LONG StopFFClock(struct FFClock * clock) (a0)
+ULONG WaitFFClock(struct FFClock * clock, const struct FFTime * time, ULONG sigmask) (a0,a1,d0)
+* ----- Plugin lookup
+struct FFPlugin * FindFFPluginA(struct TagItem * tags) (a0)
+==varargs
+struct FFPlugin * FindFFPlugin(Tag tag1, ...) (a0)
+* ----- Media probe / preview
+struct FFMediaInfo * ProbeFFMediaA(struct TagItem * tags) (a0)
+==varargs
+struct FFMediaInfo * ProbeFFMedia(Tag tag1, ...) (a0)
+VOID FreeFFMediaInfo(struct FFMediaInfo * info) (a0)
+LONG GetFFMediaInfoAttrsA(struct FFMediaInfo * info, struct TagItem * tags) (a0,a1)
+==varargs
+LONG GetFFMediaInfoAttrs(struct FFMediaInfo * info, Tag tag1, ...) (a0,a1)
+struct FFFrameResult * DecodeFFThumbnailA(struct TagItem * tags) (a0)
+==varargs
+struct FFFrameResult * DecodeFFThumbnail(Tag tag1, ...) (a0)
+VOID FreeFFFrameResult(struct FFFrameResult * frame) (a0)
+* ----- Element / Pad introspection
+LONG GetFFElementAttrsA(struct FFElement * element, struct TagItem * tags) (a0,a1)
+==varargs
+LONG GetFFElementAttrs(struct FFElement * element, Tag tag1, ...) (a0,a1)
+LONG GetFFPadAttrsA(struct FFPad * pad, struct TagItem * tags) (a0,a1)
+==varargs
+LONG GetFFPadAttrs(struct FFPad * pad, Tag tag1, ...) (a0,a1)
+* ----- Errors / cancellation (errors are per calling task)
+LONG GetFFLastError(struct FFErrorInfo * info) (a0)
+LONG CancelFFMovie(struct FFMovie * movie) (a0)
+* ----- Chunky-to-planar helper (AGA/OCS/ECS video sinks)
+struct FFC2PContext * CreateFFC2PA(struct TagItem * tags) (a0)
+==varargs
+struct FFC2PContext * CreateFFC2P(Tag tag1, ...) (a0)
+LONG RenderFFC2P(struct FFC2PContext * ctx, struct FFC2PRequest * req) (a0,a1)
+VOID DeleteFFC2P(struct FFC2PContext * ctx) (a0)
+* ----- Plugin enumeration
+struct FFPlugin * NextFFPlugin(struct FFPlugin * prev) (a0)
+* ----- Time arithmetic: dst = src * num / den (96-bit intermediate)
+VOID MulDivFFTime(struct FFTime * dst, const struct FFTime * src, ULONG num, ULONG den) (a0,a1,d0,d1)
+* ----- Diagnostics: one line in the engine's log format (see SetFFLogLevel)
+VOID VLogFF(ULONG level, CONST_STRPTR component, CONST_STRPTR fmt, APTR args) (d0,a0,a1,a2)
+==varargs
+VOID LogFF(ULONG level, CONST_STRPTR component, CONST_STRPTR fmt, ...) (d0,a0,a1,a2)
+==end
