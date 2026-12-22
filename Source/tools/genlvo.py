@@ -10,6 +10,14 @@ Writes (do not edit by hand):
   include/pragmas/fastforward_pragmas.h SAS/C #pragma libcall / tagcall
   library/ff_lvo.h                     register-argument declarations and
                                        the FuncTab vector list for StartUp.c
+
+The public SDK headers (SDK/Include_h, Include_i, emodules) are made from
+the same .sfd by LibDescConverter; the clib prototypes written here follow
+its output, so both sets declare the same functions the same way.
+
+ABI v1 freeze: from the first public release on, functions are only ever
+appended before ==end in the .sfd; never reorder, remove or change
+registers.
 """
 import os, re, sys
 
@@ -48,6 +56,19 @@ def parse():
                        section=pending_comment)
             pending_comment = None
             if varargs_next:
+                # A tag-list varargs form puts '...' where the array form
+                # has its struct TagItem *, with the same registers (the
+                # LibDescConverter rule). Spell it Tag tag1, ... in C.
+                # LibDescConverter's clib output writes it as
+                # Tag firstTag, ... when it is the only argument, else
+                # leaves the ... after the fixed arguments.
+                base = funcs[-1]['args']
+                if '...' in args:
+                    i = args.index('...')
+                    if i < len(base) and 'TagItem' in base[i]:
+                        rec['taglist'] = True
+                        if i == 0:
+                            args[0:1] = ['Tag firstTag', '...']
                 funcs[-1]['varargs'] = rec
                 varargs_next = False
             else:
@@ -116,7 +137,7 @@ def gen_protos(funcs):
         v = f.get('varargs')
         # Only tag-list forms get a macro; other varargs (LogFF) are
         # SAS/C tagcall only - elsewhere call the array form (VLogFF).
-        if v and any(a.startswith('Tag ') for a in v['args']):
+        if v and v.get('taglist'):
             fixed = [argname(a) for a in v['args'] if a != '...' and not a.startswith('Tag ')]
             params = ', '.join(fixed + ['...'])
             call = ', '.join(fixed + ['(struct TagItem *)(ULONG[]){__VA_ARGS__, TAG_DONE, 0}'])

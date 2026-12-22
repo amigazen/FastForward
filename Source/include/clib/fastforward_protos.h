@@ -143,24 +143,24 @@ VOID VLogFF(ULONG level, CONST_STRPTR component, CONST_STRPTR fmt, APTR args);
  * ...A entry points with a struct TagItem array.
  */
 #if defined(__SASC_60)
-struct FFMovie *OpenFFMovie(Tag tag1, ...);
-LONG GetFFMovieAttrs(struct FFMovie * movie, Tag tag1, ...);
-LONG SetFFMovieAttrs(struct FFMovie * movie, Tag tag1, ...);
-LONG GetFFTrackAttrs(struct FFTrack * track, Tag tag1, ...);
-LONG SetFFTrackAttrs(struct FFTrack * track, Tag tag1, ...);
-struct FFGraph *CreateFFGraph(Tag tag1, ...);
-struct FFElement *NewFFElement(struct FFGraph * graph, Tag tag1, ...);
-LONG SetFFElementAttrs(struct FFElement * element, Tag tag1, ...);
-struct FFGraph *BuildFFGraphFromFile(CONST_STRPTR path, Tag tag1, ...);
-struct FFElement *NewFFCallbackSink(struct FFGraph * graph, struct FFCallbacks * cb, Tag tag1, ...);
-struct FFClock *CreateFFClock(Tag tag1, ...);
-struct FFPlugin *FindFFPlugin(Tag tag1, ...);
-struct FFMediaInfo *ProbeFFMedia(Tag tag1, ...);
-LONG GetFFMediaInfoAttrs(struct FFMediaInfo * info, Tag tag1, ...);
-struct FFFrameResult *DecodeFFThumbnail(Tag tag1, ...);
-LONG GetFFElementAttrs(struct FFElement * element, Tag tag1, ...);
-LONG GetFFPadAttrs(struct FFPad * pad, Tag tag1, ...);
-struct FFC2PContext *CreateFFC2P(Tag tag1, ...);
+struct FFMovie *OpenFFMovie(Tag firstTag, ...);
+LONG GetFFMovieAttrs(struct FFMovie * movie, ...);
+LONG SetFFMovieAttrs(struct FFMovie * movie, ...);
+LONG GetFFTrackAttrs(struct FFTrack * track, ...);
+LONG SetFFTrackAttrs(struct FFTrack * track, ...);
+struct FFGraph *CreateFFGraph(Tag firstTag, ...);
+struct FFElement *NewFFElement(struct FFGraph * graph, ...);
+LONG SetFFElementAttrs(struct FFElement * element, ...);
+struct FFGraph *BuildFFGraphFromFile(CONST_STRPTR path, ...);
+struct FFElement *NewFFCallbackSink(struct FFGraph * graph, struct FFCallbacks * cb, ...);
+struct FFClock *CreateFFClock(Tag firstTag, ...);
+struct FFPlugin *FindFFPlugin(Tag firstTag, ...);
+struct FFMediaInfo *ProbeFFMedia(Tag firstTag, ...);
+LONG GetFFMediaInfoAttrs(struct FFMediaInfo * info, ...);
+struct FFFrameResult *DecodeFFThumbnail(Tag firstTag, ...);
+LONG GetFFElementAttrs(struct FFElement * element, ...);
+LONG GetFFPadAttrs(struct FFPad * pad, ...);
+struct FFC2PContext *CreateFFC2P(Tag firstTag, ...);
 VOID LogFF(ULONG level, CONST_STRPTR component, CONST_STRPTR fmt, ...);
 #elif !defined(FF_NO_TAGCALL_MACROS) && \
     (defined(__GNUC__) || defined(__VBCC__))
