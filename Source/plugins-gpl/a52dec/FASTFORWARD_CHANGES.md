@@ -24,3 +24,7 @@ The liba52 sources (`*.c`, `a52_internal.h`, `bitstream.h`, `tables.h`) are unch
 - Under `__SASC`: `WORDS_BIGENDIAN`, `inline` defined as `__inline`, and `cos`/`sin`/`sqrt` mapped to `IEEEDPCos`/`IEEEDPSin`/`IEEEDPSqrt` (mathieeedoubtrans.library, opened by `a52_codec.c`). Only `a52_imdct_init` uses them. Taking them from sc.lib would pull in C-startup code.
 - On host compilers (used for syntax checks): `inline` defined as `__inline__` before C99, and `WORDS_BIGENDIAN` set from `__BYTE_ORDER__`.
 - `malloc`/`free` mapped to `ff_a52_malloc`/`ff_a52_free`, which `a52_codec.c` defines. They allocate through the plugin's `FFHost`, with a size header. A LoadSeg plugin has no C runtime.
+
+## Licence file
+
+`COPYING` is copied unchanged from the upstream release, so the licence travels with the vendored code. `mkpatches.sh` includes it in the upstream copy, so it does not appear in `FASTFORWARD.patch`.

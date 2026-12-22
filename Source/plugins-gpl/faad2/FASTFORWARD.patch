@@ -1,7 +1,7 @@
 File faad2/.libs/libfaad.la is a unknown type while file faad2/.libs/libfaad.la is a unknown type
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/bits.c faad2/bits.c
---- faad2/bits.c	2026-12-22 18:52:02
-+++ faad2/bits.c	2026-12-20 10:10:34
+--- faad2/bits.c
++++ faad2/bits.c
 @@ -42,8 +42,8 @@
      if (ld == NULL)
          return;
@@ -55,8 +55,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  
  uint8_t *faad_getbitbuffer(bitfile *ld, uint32_t bits
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/bits.h faad2/bits.h
---- faad2/bits.h	2026-12-22 18:52:02
-+++ faad2/bits.h	2026-12-20 10:28:53
+--- faad2/bits.h
++++ faad2/bits.h
 @@ -42,7 +42,7 @@
  
  #define BYTE_NUMBIT     8
@@ -171,8 +171,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
          return 28;
      } else {
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/common.c faad2/common.c
---- faad2/common.c	2026-12-22 18:52:02
-+++ faad2/common.c	2026-12-20 10:10:34
+--- faad2/common.c
++++ faad2/common.c
 @@ -174,24 +174,28 @@
  
  void *faad_malloc(size_t size)
@@ -222,8 +222,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  
      return (*__r1 = (t3 >> 1) | t1 ) ^ (*__r2 = (t4 + t4) | t2 );
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/common.h faad2/common.h
---- faad2/common.h	2026-12-22 18:52:02
-+++ faad2/common.h	2026-12-20 10:10:35
+--- faad2/common.h
++++ faad2/common.h
 @@ -39,15 +39,46 @@
  #  include "../config.h"
  #endif
@@ -392,8 +392,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  static int64_t faad_get_ts()
  {
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/decoder.c faad2/decoder.c
---- faad2/decoder.c	2026-12-22 18:52:02
-+++ faad2/decoder.c	2026-12-20 10:43:50
+--- faad2/decoder.c
++++ faad2/decoder.c
 @@ -106,7 +106,7 @@
      if ((hDecoder = (NeAACDecStruct*)faad_malloc(sizeof(NeAACDecStruct))) == NULL)
          return NULL;
@@ -534,8 +534,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
      }
  #ifdef SBR_DEC
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/drc.c faad2/drc.c
---- faad2/drc.c	2026-12-22 18:52:02
-+++ faad2/drc.c	2026-12-20 10:10:34
+--- faad2/drc.c
++++ faad2/drc.c
 @@ -39,7 +39,7 @@
  drc_info *drc_init(real_t cut, real_t boost)
  {
@@ -546,8 +546,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
      drc->ctrl1 = cut;
      drc->ctrl2 = boost;
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/drm_dec.c faad2/drm_dec.c
---- faad2/drm_dec.c	2026-12-22 18:52:02
-+++ faad2/drm_dec.c	2026-12-20 10:10:34
+--- faad2/drm_dec.c
++++ faad2/drm_dec.c
 @@ -890,7 +890,7 @@
  {
      drm_ps_info *ps = (drm_ps_info*)faad_malloc(sizeof(drm_ps_info));
@@ -596,8 +596,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
      } else {
          ps->g_last_had_pan = 0;
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/ff_faad_glue.c faad2/ff_faad_glue.c
---- faad2/ff_faad_glue.c	1970-01-01 01:00:00
-+++ faad2/ff_faad_glue.c	2026-12-20 10:43:50
+--- faad2/ff_faad_glue.c
++++ faad2/ff_faad_glue.c
 @@ -0,0 +1,184 @@
 +/*
 +** ff_faad_glue.c - FastForward / SAS/C runtime shims for FAAD2.
@@ -784,8 +784,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
 +
 +#endif /* FF_FAAD_GLUE */
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/ff_faad_glue.h faad2/ff_faad_glue.h
---- faad2/ff_faad_glue.h	1970-01-01 01:00:00
-+++ faad2/ff_faad_glue.h	2026-12-20 10:43:50
+--- faad2/ff_faad_glue.h
++++ faad2/ff_faad_glue.h
 @@ -0,0 +1,65 @@
 +/*
 +** ff_faad_glue.h - FastForward / SAS/C environment for FAAD2.
@@ -853,8 +853,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
 +
 +#endif /* FF_FAAD_GLUE_H */
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/ff_int64.c faad2/ff_int64.c
---- faad2/ff_int64.c	1970-01-01 01:00:00
-+++ faad2/ff_int64.c	2026-12-20 10:10:34
+--- faad2/ff_int64.c
++++ faad2/ff_int64.c
 @@ -0,0 +1,172 @@
 +/*
 +** FastForward: 64-bit intermediate arithmetic for compilers without a
@@ -1029,8 +1029,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
 +
 +#endif /* FF_NO_INT64 */
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/filtbank.c faad2/filtbank.c
---- faad2/filtbank.c	2026-12-22 18:52:02
-+++ faad2/filtbank.c	2026-12-20 10:10:34
+--- faad2/filtbank.c
++++ faad2/filtbank.c
 @@ -54,7 +54,7 @@
  #endif
  
@@ -1050,8 +1050,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  #endif
  
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/fixed.h faad2/fixed.h
---- faad2/fixed.h	2026-12-22 18:52:02
-+++ faad2/fixed.h	2026-12-20 00:37:57
+--- faad2/fixed.h
++++ faad2/fixed.h
 @@ -42,7 +42,7 @@
  
  #define COEF_BITS 28
@@ -1099,8 +1099,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  
  #else
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/hcr.c faad2/hcr.c
---- faad2/hcr.c	2026-12-22 18:52:02
-+++ faad2/hcr.c	2026-12-20 10:10:34
+--- faad2/hcr.c
++++ faad2/hcr.c
 @@ -408,7 +408,7 @@
              rewrev_bits(&segment[i]);
      }
@@ -1111,8 +1111,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
          
      for (i = 0; i < numberOfSegments && !bitsleft; i++)
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/mdct.c faad2/mdct.c
---- faad2/mdct.c	2026-12-22 18:52:02
-+++ faad2/mdct.c	2026-12-20 10:10:34
+--- faad2/mdct.c
++++ faad2/mdct.c
 @@ -244,7 +244,10 @@
  #ifndef FIXED_POINT
  	real_t scale = REAL_CONST(N);
@@ -1126,8 +1126,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  
  #ifdef ALLOW_SMALL_FRAMELENGTH
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/mdct_tab.h faad2/mdct_tab.h
---- faad2/mdct_tab.h	2026-12-22 18:52:02
-+++ faad2/mdct_tab.h	2026-12-20 00:37:57
+--- faad2/mdct_tab.h
++++ faad2/mdct_tab.h
 @@ -884,7 +884,7 @@
      { FRAC_CONST(0.011504602110423), FRAC_CONST(0.999933819875236) },
      { FRAC_CONST(0.005368906963996), FRAC_CONST(0.999985587315143) }
@@ -1207,8 +1207,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  #ifdef __cplusplus
  }
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/mp4.c faad2/mp4.c
---- faad2/mp4.c	2026-12-22 18:52:02
-+++ faad2/mp4.c	2026-12-20 10:10:34
+--- faad2/mp4.c
++++ faad2/mp4.c
 @@ -134,7 +134,7 @@
      if (mp4ASC == NULL)
          return -8;
@@ -1219,8 +1219,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
      mp4ASC->objectTypeIndex = (uint8_t)faad_getbits(ld, 5
          DEBUGVAR(1,1,"parse_audio_decoder_specific_info(): ObjectTypeIndex"));
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/output.c faad2/output.c
---- faad2/output.c	2026-12-22 18:52:02
-+++ faad2/output.c	2026-12-20 10:10:34
+--- faad2/output.c
++++ faad2/output.c
 @@ -38,8 +38,8 @@
  
  #define FLOAT_SCALE (1.0f/(1<<15))
@@ -1244,8 +1244,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  static INLINE real_t get_sample(real_t **input, uint8_t channel, uint16_t sample,
                                  uint8_t down_matrix, uint8_t up_matrix,
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/pns.c faad2/pns.c
---- faad2/pns.c	2026-12-22 18:52:02
-+++ faad2/pns.c	2026-12-20 10:10:34
+--- faad2/pns.c
++++ faad2/pns.c
 @@ -42,7 +42,11 @@
  
  #ifdef FIXED_POINT
@@ -1259,8 +1259,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  #define step(shift) \
      if ((0x40000000l >> shift) + root <= value)       \
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/ps_dec.c faad2/ps_dec.c
---- faad2/ps_dec.c	2026-12-22 18:52:02
-+++ faad2/ps_dec.c	2026-12-20 10:10:34
+--- faad2/ps_dec.c
++++ faad2/ps_dec.c
 @@ -211,13 +211,13 @@
      hyb->frame_len = numTimeSlotsRate;
  
@@ -1398,8 +1398,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
      ps->hyb = hybrid_init(numTimeSlotsRate);
      ps->numTimeSlotsRate = numTimeSlotsRate;
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/rvlc.c faad2/rvlc.c
---- faad2/rvlc.c	2026-12-22 18:52:02
-+++ faad2/rvlc.c	2026-12-20 10:10:34
+--- faad2/rvlc.c
++++ faad2/rvlc.c
 @@ -53,7 +53,7 @@
  
  #ifdef ERROR_RESILIENCE
@@ -1459,8 +1459,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
                                        uint8_t intensity_used)
  {
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/sbr_dct.c faad2/sbr_dct.c
---- faad2/sbr_dct.c	2026-12-22 18:52:02
-+++ faad2/sbr_dct.c	2026-12-20 10:11:57
+--- faad2/sbr_dct.c
++++ faad2/sbr_dct.c
 @@ -1868,7 +1868,7 @@
  #define n 32
  #define log2n 5
@@ -1767,8 +1767,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
      out_real[16] = MUL_C(in_real[1] + in_imag[1], dct4_64_tab[16 + 3*32]);
      for (i = 17; i < 32; i++)
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/sbr_dec.c faad2/sbr_dec.c
---- faad2/sbr_dec.c	2026-12-22 18:52:02
-+++ faad2/sbr_dec.c	2026-12-20 10:10:34
+--- faad2/sbr_dec.c
++++ faad2/sbr_dec.c
 @@ -58,7 +58,7 @@
                          )
  {
@@ -1883,8 +1883,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
      {
          int i;
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/sbr_fbt.c faad2/sbr_fbt.c
---- faad2/sbr_fbt.c	2026-12-22 18:52:02
-+++ faad2/sbr_fbt.c	2026-12-20 10:13:00
+--- faad2/sbr_fbt.c
++++ faad2/sbr_fbt.c
 @@ -68,11 +68,11 @@
  #if 0 /* replaced with table (startMinTable) */
      if (sample_rate >= 64000)
@@ -1961,8 +1961,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
                  nOctaves = (real_t)limTable[k]/(real_t)limTable[k-1];
  #endif
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/sbr_hfadj.c faad2/sbr_hfadj.c
---- faad2/sbr_hfadj.c	2026-12-22 18:52:02
-+++ faad2/sbr_hfadj.c	2026-12-20 10:10:34
+--- faad2/sbr_hfadj.c
++++ faad2/sbr_hfadj.c
 @@ -692,7 +692,7 @@
  
  #else
@@ -2038,8 +2038,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
                      + MUL_F(Q_filt, IM(V[fIndexNoise]));
  #endif
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/sbr_hfgen.c faad2/sbr_hfgen.c
---- faad2/sbr_hfgen.c	2026-12-22 18:52:02
-+++ faad2/sbr_hfgen.c	2026-12-20 10:13:00
+--- faad2/sbr_hfgen.c
++++ faad2/sbr_hfgen.c
 @@ -72,7 +72,7 @@
      calc_chirp_factors(sbr, ch);
  
@@ -2183,8 +2183,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
      uint8_t goalSb = goalSbTab[get_sr_index(sbr->sample_rate)];
  
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/sbr_qmf.c faad2/sbr_qmf.c
---- faad2/sbr_qmf.c	2026-12-22 18:52:02
-+++ faad2/sbr_qmf.c	2026-12-20 10:10:35
+--- faad2/sbr_qmf.c
++++ faad2/sbr_qmf.c
 @@ -47,7 +47,7 @@
  
  	/* x is implemented as double ringbuffer */
@@ -2382,8 +2382,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  
          /* update ringbuffer index */
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/sbr_syntax.c faad2/sbr_syntax.c
---- faad2/sbr_syntax.c	2026-12-22 18:52:02
-+++ faad2/sbr_syntax.c	2026-12-20 10:10:35
+--- faad2/sbr_syntax.c
++++ faad2/sbr_syntax.c
 @@ -184,7 +184,7 @@
      sbr_reset(sbr);
  
@@ -2425,8 +2425,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
          sbr->bs_add_harmonic_flag[0] = faad_get1bit(ld
              DEBUGVAR(1,239,"sbr_channel_pair_element(): bs_add_harmonic_flag[0]"));
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/specrec.c faad2/specrec.c
---- faad2/specrec.c	2026-12-22 18:52:02
-+++ faad2/specrec.c	2026-12-20 10:10:35
+--- faad2/specrec.c
++++ faad2/specrec.c
 @@ -453,9 +453,9 @@
  
      if (q < IQ_TABLE_SIZE)
@@ -2613,8 +2613,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
      }
  #endif
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/ssr_fb.c faad2/ssr_fb.c
---- faad2/ssr_fb.c	2026-12-22 18:52:02
-+++ faad2/ssr_fb.c	2026-12-20 10:10:35
+--- faad2/ssr_fb.c
++++ faad2/ssr_fb.c
 @@ -46,7 +46,7 @@
      uint16_t nshort = frame_len/8;
  
@@ -2625,8 +2625,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
      /* normal */
      fb->mdct256 = faad_mdct_init(2*nshort);
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/syntax.c faad2/syntax.c
---- faad2/syntax.c	2026-12-22 18:52:02
-+++ faad2/syntax.c	2026-12-20 10:43:50
+--- faad2/syntax.c
++++ faad2/syntax.c
 @@ -132,10 +132,10 @@
      {
          if (program_config_element(&pce, ld))
@@ -2850,8 +2850,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
      return -1U;
  }
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md faad2/tns.c faad2/tns.c
---- faad2/tns.c	2026-12-22 18:52:02
-+++ faad2/tns.c	2026-12-20 10:10:35
+--- faad2/tns.c
++++ faad2/tns.c
 @@ -263,9 +263,9 @@
          *spectrum = y;
          spectrum += inc;

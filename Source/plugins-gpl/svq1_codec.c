@@ -1,5 +1,9 @@
 /*
  * svq1_codec.c - Sorenson SVQ1 video decoder plugin.
+ *
+ * The decoder core (svq1_dec.c, svq1_codebooks.h) is from the xine
+ * project and licensed under the GNU GPL v2 or later, so the linked
+ * svq1.codec binary is distributed under the GPL (see LICENSE.GPLv2).
  */
 
 #include <exec/types.h>

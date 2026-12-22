@@ -52,7 +52,6 @@ PLUGINS = $(PLUGINS) avi.demux
 PLUGINS = $(PLUGINS) pcm.codec
 PLUGINS = $(PLUGINS) ima4.codec
 PLUGINS = $(PLUGINS) cvid.codec
-PLUGINS = $(PLUGINS) svq1.codec
 PLUGINS = $(PLUGINS) msvc.codec
 PLUGINS = $(PLUGINS) cdxl.demux
 PLUGINS = $(PLUGINS) cdxl.codec
@@ -154,9 +153,6 @@ ima4.codec: ima4_codec_extheader.o ima4_codec.o
 
 cvid.codec: cvid_codec_extheader.o cvid_codec.o cvid_dec.o
 	$(LD) cvid_codec_extheader.o cvid_codec.o cvid_dec.o SC SD ND TO $@
-
-svq1.codec: svq1_codec_extheader.o svq1_codec.o svq1_dec.o
-	$(LD) svq1_codec_extheader.o svq1_codec.o svq1_dec.o SC SD ND TO $@
 
 # msvc.codec is a clean-room port of the AMP / Mike Melanson Microsoft
 # Video 1 (CRAM / WHAM) decoder. Native FastForward plugin: emits

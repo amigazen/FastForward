@@ -22,9 +22,26 @@ CFLAGS  = nostackcheck strmerge CPU=68020 CODE=FAR INCLUDEDIR $(INCDIR) INCLUDED
 FF_HDRS = /include/fastforward/ff_internal.h /include/libraries/fastforward.h \
 	/include/libraries/ffplugin.h /include/fastforward/ff_log.h
 
-GPL_PLUGINS = a52.codec aac.codec mpeg4video.codec wma.codec
+GPL_PLUGINS = a52.codec aac.codec mpeg4video.codec svq1.codec wma.codec
 
 gpl_plugins: $(GPL_PLUGINS)
+
+# svq1.codec: Sorenson Video 1, decoder core from the xine project
+# (GPLv2+), moved here from plugins/. Built with the plain plugin flags
+# it always had: no faad2/xvid include dirs, no CPU=68020.
+SVQ1_CFLAGS = nostackcheck strmerge INCLUDEDIR $(INCDIR)
+
+svq1.codec: svq1_codec_extheader.o svq1_codec.o svq1_dec.o
+	$(LD) svq1_codec_extheader.o svq1_codec.o svq1_dec.o SC SD ND TO $@
+
+svq1_codec_extheader.o: svq1_codec_extheader.c $(FF_HDRS)
+	$(CC) $(SVQ1_CFLAGS) OBJECTNAME $@ svq1_codec_extheader.c
+
+svq1_codec.o: svq1_codec.c $(FF_HDRS)
+	$(CC) $(SVQ1_CFLAGS) OBJECTNAME $@ svq1_codec.c
+
+svq1_dec.o: svq1_dec.c svq1_codebooks.h $(FF_HDRS)
+	$(CC) $(SVQ1_CFLAGS) OBJECTNAME $@ svq1_dec.c
 
 # a52.codec: liba52 0.7.4 (float). a52dec/config.h maps liba52's
 # malloc/free to a52_codec.c (FFHost) and cos/sin/sqrt to

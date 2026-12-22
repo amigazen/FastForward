@@ -391,6 +391,49 @@ port `REPLAY`, AppWindow drops, iconify, ILBM snapshots. See
 - AHI unit and plugin drawer changes apply at the next start
   (`PLAYER_AHIUnit` / `PLAYER_PluginDir` are OM_NEW-only).
 
+## Next: format coverage
+
+Gaps an Amiga user in 2026 would notice, in priority order. Everyday files
+already play: MP3/MP2, AAC and HE-AAC, FLAC, Vorbis, Opus, ALAC, WMA, AC-3,
+WAV/AIFF/8SVX/AU; MP4/MKV with H.264, MPEG-1/2 (VOB, TS), AVI/MOV with
+Xvid/DivX 4+, the classic QuickTime/AVI codecs, CDXL; Shoutcast/Icecast
+streams, M3U/PLS playlists, SRT subtitles.
+
+- `[ ]` **IFF ANIM** (ANIM-5, ANIM-7, ANIM-8, plus ANIM-J/ANIM-32 if cheap):
+  the Amiga's own animation format. A demuxer for FORM ANIM and a codec for
+  the delta modes, output as planar/chunky frames with the ILBM palette and
+  CAMG mode (HAM, EHB) honoured.
+- `[ ]` **System datatype** (`FastForwardDT/`, empty): an
+  animation.datatype / sound.datatype subclass over fastforward.library so
+  MultiView and datatype-aware applications play everything FastForward
+  can.
+- `[ ]` **Tracker modules** (MOD, MED/OctaMED, XM, S3M, IT): a demuxer +
+  codec pair, probably wrapping libxmp (MIT licence) with output to the
+  audio chain; Paula-native MOD replay as a later option.
+- `[ ]` **Internet radio titles**: `http-live.source` strips the ICY
+  metadata blocks but throws away `StreamTitle`; parse it and post it as
+  an FFMETA_Title change event so RePlay can show "now playing".
+- `[ ]` **DivX 3 / MS-MPEG4 v1-v3** (`DIV3`, `MP43`, `MP42`): common in old
+  AVI collections. Needs a decoder (FFmpeg-derived code is LGPL).
+- `[ ]` **MJPEG** (`MJPG`, `jpeg`, AVI1): camera and phone clips in AVI and
+  MOV. A baseline JPEG decoder per frame.
+- `[ ]` **HLS** (`.m3u8`): playlist and segment fetching over the existing
+  TS demuxer, for current radio and video streams.
+- `[ ]` **E-AC-3 and DTS**: common audio tracks in modern MKV/MP4 rips;
+  liba52 decodes plain AC-3 only.
+- `[ ]` **3GP phone video**: H.263 video and AMR-NB audio (`s263`, `samr`).
+- `[ ]` **VP8/VP9** (WebM): `mkv.demux` reads WebM but nothing decodes the
+  video. Realistic only on PiStorm/Emu68-class CPUs or as a WARP Wasm
+  build. HEVC and AV1 are out of reach on 68k.
+- `[ ]` **Gapless playback and ReplayGain**: `mpegaudio.codec` now skips the
+  Xing/LAME frame but ignores its encoder delay, padding and ReplayGain
+  fields; FLAC/Vorbis/Opus carry ReplayGain tags too.
+- `[ ]` **Bitmap subtitles** (VobSub, PGS) in MKV/MP4/VOB.
+- `[ ]` **Licences of two imported cores**: the RAPlay RealAudio 14.4/28.8
+  decoders and the AMP Cinepak decoder have no licence statement in their
+  released sources. Contact the authors or replace them with clean
+  rewrites.
+
 ## Later: full task-mode adoption across built-in plugins
 
 The BeOS-Media-Kit-on-Amiga concurrency model is in place

@@ -1,6 +1,6 @@
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md mpegdec/getbits.c mpegdec/getbits.c
---- mpegdec/getbits.c	2026-12-22 18:52:04
-+++ mpegdec/getbits.c	2026-12-19 23:55:20
+--- mpegdec/getbits.c
++++ mpegdec/getbits.c
 @@ -35,9 +35,20 @@
  #include <stdio.h>
  #include <stdlib.h>
@@ -124,8 +124,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
        do
        {
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md mpegdec/getblk.c mpegdec/getblk.c
---- mpegdec/getblk.c	2026-12-22 18:52:04
-+++ mpegdec/getblk.c	2026-12-20 12:58:09
+--- mpegdec/getblk.c
++++ mpegdec/getblk.c
 @@ -59,11 +59,17 @@
    /* ISO/IEC 11172-2 section 2.4.3.7: Block layer. */
    /* decode DC coefficients */
@@ -148,8 +148,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
    if (Fault_Flag) return;
  
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md mpegdec/global.h mpegdec/global.h
---- mpegdec/global.h	2026-12-22 18:52:04
-+++ mpegdec/global.h	2026-06-14 15:48:29
+--- mpegdec/global.h
++++ mpegdec/global.h
 @@ -29,12 +29,19 @@
  
  #include "mpeg2dec.h"
@@ -249,8 +249,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
 +#define fprintf (void)
 +#endif /* __SASC */
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md mpegdec/idct.c mpegdec/idct.c
---- mpegdec/idct.c	2026-12-22 18:52:04
-+++ mpegdec/idct.c	2026-12-20 12:58:09
+--- mpegdec/idct.c
++++ mpegdec/idct.c
 @@ -58,9 +58,19 @@
  static short iclip[1024]; /* clipping table */
  static short *iclp;
@@ -433,8 +433,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  
  void Initialize_Fast_IDCT()
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md mpegdec/mpeg2dec.c mpegdec/mpeg2dec.c
---- mpegdec/mpeg2dec.c	2026-12-22 18:52:04
-+++ mpegdec/mpeg2dec.c	2026-06-14 15:48:29
+--- mpegdec/mpeg2dec.c
++++ mpegdec/mpeg2dec.c
 @@ -33,7 +33,7 @@
  #include <ctype.h>
  #include <fcntl.h>
@@ -445,8 +445,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  #include "global.h"
  
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md mpegdec/recon.c mpegdec/recon.c
---- mpegdec/recon.c	2026-12-22 18:52:04
-+++ mpegdec/recon.c	2026-12-20 00:08:29
+--- mpegdec/recon.c
++++ mpegdec/recon.c
 @@ -33,6 +33,8 @@
  #include "global.h"
  
@@ -522,8 +522,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
    /* Cb */
    form_component_prediction(src[1]+(sfield?lx2>>1:0),dst[1]+(dfield?lx2>>1:0),
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md mpegdec/store.c mpegdec/store.c
---- mpegdec/store.c	2026-12-22 18:52:04
-+++ mpegdec/store.c	2026-06-14 15:48:29
+--- mpegdec/store.c
++++ mpegdec/store.c
 @@ -30,11 +30,15 @@
  #include <stdio.h>
  #include <stdlib.h>

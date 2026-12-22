@@ -1,6 +1,6 @@
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/CNG.c libopus/CNG.c
---- libopus/CNG.c	2026-12-22 18:52:10
-+++ libopus/CNG.c	2026-12-21 22:14:07
+--- libopus/CNG.c
++++ libopus/CNG.c
 @@ -173,7 +173,16 @@
              CNG_sig_Q14[ MAX_LPC_ORDER + i ] = silk_ADD_SAT32( CNG_sig_Q14[ MAX_LPC_ORDER + i ], silk_LSHIFT_SAT32( LPC_pred_Q10, 4 ) );
  
@@ -19,8 +19,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
          }
          silk_memcpy( psCNG->CNG_synth_state, &CNG_sig_Q14[ length ], MAX_LPC_ORDER * sizeof( opus_int32 ) );
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/Inlines.h libopus/Inlines.h
---- libopus/Inlines.h	2026-12-22 18:52:10
-+++ libopus/Inlines.h	2026-12-20 22:01:25
+--- libopus/Inlines.h
++++ libopus/Inlines.h
 @@ -37,6 +37,7 @@
  {
  #endif
@@ -38,8 +38,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  /* get number of leading zeros and fractional part (the bits right after the leading one */
  static OPUS_INLINE void silk_CLZ_FRAC(
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/LPC_inv_pred_gain.c libopus/LPC_inv_pred_gain.c
---- libopus/LPC_inv_pred_gain.c	2026-12-22 18:52:10
-+++ libopus/LPC_inv_pred_gain.c	2026-12-20 22:01:25
+--- libopus/LPC_inv_pred_gain.c
++++ libopus/LPC_inv_pred_gain.c
 @@ -35,7 +35,12 @@
  #define QA                          24
  #define A_LIMIT                     SILK_FIX_CONST( 0.99975, QA )
@@ -88,8 +88,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
      }
  
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/NLSF2A.c libopus/NLSF2A.c
---- libopus/NLSF2A.c	2026-12-22 18:52:10
-+++ libopus/NLSF2A.c	2026-12-20 22:01:25
+--- libopus/NLSF2A.c
++++ libopus/NLSF2A.c
 @@ -54,10 +54,18 @@
      out[1] = -cLSF[0];
      for( k = 1; k < dd; k++ ) {
@@ -110,8 +110,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
      }
  }
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/PLC.c libopus/PLC.c
---- libopus/PLC.c	2026-12-22 18:52:10
-+++ libopus/PLC.c	2026-12-21 22:14:07
+--- libopus/PLC.c
++++ libopus/PLC.c
 @@ -371,7 +371,16 @@
                                              silk_LSHIFT_SAT32( LPC_pred_Q10, 4 ));
  
@@ -130,8 +130,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  
      /* Save LPC state */
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/SigProc_FIX.h libopus/SigProc_FIX.h
---- libopus/SigProc_FIX.h	2026-12-22 18:52:10
-+++ libopus/SigProc_FIX.h	2026-12-20 22:01:25
+--- libopus/SigProc_FIX.h
++++ libopus/SigProc_FIX.h
 @@ -381,11 +381,13 @@
      const opus_int              len                 /*    I vector lengths                                              */
  );
@@ -200,8 +200,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  #if !defined(OPUS_X86_MAY_HAVE_SSE4_1)
  #define silk_burg_modified(res_nrg, res_nrg_Q, A_Q16, x, minInvGain_Q30, subfr_length, nb_subfr, D, arch) \
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/arch.h libopus/arch.h
---- libopus/arch.h	2026-12-22 18:52:10
-+++ libopus/arch.h	2026-12-20 22:01:25
+--- libopus/arch.h
++++ libopus/arch.h
 @@ -106,7 +106,8 @@
  /* Set this if opus_int64 is a native type of the CPU. */
  /* Assume that all LP64 architectures have fast 64-bit types; also x86_64
@@ -223,8 +223,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  typedef opus_val32 celt_sig;
  typedef opus_val16 celt_norm;
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/config.h libopus/config.h
---- libopus/config.h	1970-01-01 01:00:00
-+++ libopus/config.h	2026-12-20 22:05:01
+--- libopus/config.h
++++ libopus/config.h
 @@ -0,0 +1,41 @@
 +/*
 + * config.h - FastForward build configuration for the vendored,
@@ -268,8 +268,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
 +
 +#endif /* FF_OPUS_CONFIG_H */
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/decode_core.c libopus/decode_core.c
---- libopus/decode_core.c	2026-12-22 18:52:10
-+++ libopus/decode_core.c	2026-12-21 22:14:07
+--- libopus/decode_core.c
++++ libopus/decode_core.c
 @@ -222,7 +222,15 @@
              sLPC_Q14[ MAX_LPC_ORDER + i ] = silk_ADD_SAT32( pres_Q14[ i ], silk_LSHIFT_SAT32( LPC_pred_Q10, 4 ) );
  
@@ -287,8 +287,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  
          /* Update LPC filter state */
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/ff_opus64.c libopus/ff_opus64.c
---- libopus/ff_opus64.c	1970-01-01 01:00:00
-+++ libopus/ff_opus64.c	2026-12-20 22:01:25
+--- libopus/ff_opus64.c
++++ libopus/ff_opus64.c
 @@ -0,0 +1,99 @@
 +/*
 + * ff_opus64.c - FastForward: 32-bit implementation of the 64-bit
@@ -390,8 +390,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
 +    return (opus_int32)lo;
 +}
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/ff_opus64.h libopus/ff_opus64.h
---- libopus/ff_opus64.h	1970-01-01 01:00:00
-+++ libopus/ff_opus64.h	2026-12-20 22:00:58
+--- libopus/ff_opus64.h
++++ libopus/ff_opus64.h
 @@ -0,0 +1,24 @@
 +/*
 + * ff_opus64.h - FastForward: 32-bit replacements for the few 64-bit
@@ -418,8 +418,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
 +
 +#endif /* FF_OPUS64_H */
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/ff_opus_glue.h libopus/ff_opus_glue.h
---- libopus/ff_opus_glue.h	1970-01-01 01:00:00
-+++ libopus/ff_opus_glue.h	2026-12-20 22:05:01
+--- libopus/ff_opus_glue.h
++++ libopus/ff_opus_glue.h
 @@ -0,0 +1,29 @@
 +/*
 + * ff_opus_glue.h - FastForward: contract between the vendored libopus
@@ -451,8 +451,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
 +
 +#endif /* FF_OPUS_GLUE_H */
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/opus_defines.h libopus/opus_defines.h
---- libopus/opus_defines.h	2026-12-22 18:52:10
-+++ libopus/opus_defines.h	2026-12-20 22:01:25
+--- libopus/opus_defines.h
++++ libopus/opus_defines.h
 @@ -103,6 +103,8 @@
  #  define OPUS_INLINE __inline__
  # elif (defined(_MSC_VER))
@@ -463,8 +463,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  #  define OPUS_INLINE
  # endif
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/opus_types.h libopus/opus_types.h
---- libopus/opus_types.h	2026-12-22 18:52:10
-+++ libopus/opus_types.h	2026-12-20 22:01:25
+--- libopus/opus_types.h
++++ libopus/opus_types.h
 @@ -34,11 +34,15 @@
  #define OPUS_TYPES_H
  

@@ -18,3 +18,7 @@ reference and for a possible future port.
 ## Changes
 
 None.
+
+## Licence file
+
+`COPYING.Xiph` is copied unchanged from the upstream release, so the licence travels with the vendored code. `mkpatches.sh` includes it in the upstream copy, so it does not appear in `FASTFORWARD.patch`.

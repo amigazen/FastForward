@@ -49,3 +49,7 @@ Every change is either a portability fix for SAS/C 6.58 on the 68000 (C89, no 64
 ## Verification
 
 The host harness decodes three AAC files (LC 44.1 kHz, LC 48 kHz, HE-AAC) with the glue, `FIXED_POINT` and `FF_NO_INT64`. The output is byte-identical to the unmodified fixed-point build, and its correlation with an `afconvert` reference is 0.99999999.
+
+## Licence file
+
+`COPYING` is copied unchanged from the upstream release, so the licence travels with the vendored code. `mkpatches.sh` includes it in the upstream copy, so it does not appear in `FASTFORWARD.patch`.

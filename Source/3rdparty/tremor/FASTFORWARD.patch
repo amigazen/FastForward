@@ -1,6 +1,6 @@
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/codebook.c tremor/codebook.c
---- tremor/codebook.c	2026-12-22 18:52:04
-+++ tremor/codebook.c	2026-06-14 15:48:29
+--- tremor/codebook.c
++++ tremor/codebook.c
 @@ -219,9 +219,46 @@
  }
  
@@ -57,8 +57,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  long vorbis_book_decodev_add(codebook *book,ogg_int32_t *a,
  			     oggpack_buffer *b,int n,int point){
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/ff_tremor_alloc.c tremor/ff_tremor_alloc.c
---- tremor/ff_tremor_alloc.c	1970-01-01 01:00:00
-+++ tremor/ff_tremor_alloc.c	2026-06-14 15:48:29
+--- tremor/ff_tremor_alloc.c
++++ tremor/ff_tremor_alloc.c
 @@ -0,0 +1,269 @@
 +/*
 + * SPDX-License-Identifier: BSD-2-Clause
@@ -330,8 +330,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
 +    }
 +}
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/ff_tremor_alloc.h tremor/ff_tremor_alloc.h
---- tremor/ff_tremor_alloc.h	1970-01-01 01:00:00
-+++ tremor/ff_tremor_alloc.h	2026-06-14 15:48:29
+--- tremor/ff_tremor_alloc.h
++++ tremor/ff_tremor_alloc.h
 @@ -0,0 +1,39 @@
 +/*
 + * SPDX-License-Identifier: BSD-2-Clause
@@ -373,8 +373,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
 +
 +#endif /* FF_TREMOR_ALLOC_H */
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/floor0.c tremor/floor0.c
---- tremor/floor0.c	2026-12-22 18:52:04
-+++ tremor/floor0.c	2026-06-14 15:48:29
+--- tremor/floor0.c
++++ tremor/floor0.c
 @@ -145,7 +145,14 @@
    int i;
    int ampoffseti=ampoffset*4096;
@@ -391,8 +391,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
    for(i=0;i<m;i++){
  #ifndef _LOW_ACCURACY_
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/info.c tremor/info.c
---- tremor/info.c	2026-12-22 18:52:04
-+++ tremor/info.c	2026-06-14 15:48:29
+--- tremor/info.c
++++ tremor/info.c
 @@ -45,7 +45,18 @@
  static int tagcompare(const char *s1, const char *s2, int n){
    int c=0;
@@ -472,8 +472,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  
  void vorbis_comment_clear(vorbis_comment *vc){
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/mapping0.c tremor/mapping0.c
---- tremor/mapping0.c	2026-12-22 18:52:04
-+++ tremor/mapping0.c	2026-06-14 15:48:29
+--- tremor/mapping0.c
++++ tremor/mapping0.c
 @@ -191,14 +191,25 @@
  //  ogg_int32_t **pcmbundle=(ogg_int32_t **)alloca(sizeof(*pcmbundle)*vi->channels);
  //  int    *zerobundle=(int *)alloca(sizeof(*zerobundle)*vi->channels);
@@ -505,8 +505,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
    /* time domain information decode (note that applying the
       information would have to happen later; we'll probably add a
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/os.h tremor/os.h
---- tremor/os.h	2026-12-22 18:52:04
-+++ tremor/os.h	2026-06-14 15:48:29
+--- tremor/os.h
++++ tremor/os.h
 @@ -25,6 +25,13 @@
  
  #  ifdef __GNUC__
@@ -522,8 +522,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  #    define STIN static __inline
  #  endif
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/os_types.h tremor/os_types.h
---- tremor/os_types.h	2026-12-22 18:52:04
-+++ tremor/os_types.h	2026-06-14 15:48:29
+--- tremor/os_types.h
++++ tremor/os_types.h
 @@ -27,10 +27,23 @@
  
  /* make it easy on the folks that want to compile the libs with a
@@ -582,8 +582,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  #else
  
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/res012.c tremor/res012.c
---- tremor/res012.c	2026-12-22 18:52:04
-+++ tremor/res012.c	2026-06-14 15:48:29
+--- tremor/res012.c
++++ tremor/res012.c
 @@ -192,7 +192,14 @@
    int partvals=n/samples_per_partition;
    int partwords=(partvals+partitions_per_word-1)/partitions_per_word;
@@ -600,8 +600,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
    for(j=0;j<ch;j++)
      partword[j]=(int **)_vorbis_block_alloc(vb,partwords*sizeof(*partword[j]));
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/sharedbook.c tremor/sharedbook.c
---- tremor/sharedbook.c	2026-12-22 18:52:04
-+++ tremor/sharedbook.c	2026-06-14 15:48:29
+--- tremor/sharedbook.c
++++ tremor/sharedbook.c
 @@ -331,7 +331,17 @@
        n++;
  
@@ -668,8 +668,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
    return(-1);
  
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/vorbisfile.c tremor/vorbisfile.c
---- tremor/vorbisfile.c	2026-12-22 18:52:04
-+++ tremor/vorbisfile.c	2026-06-14 15:48:29
+--- tremor/vorbisfile.c
++++ tremor/vorbisfile.c
 @@ -59,7 +59,13 @@
  
  /* read a little more data from the file/pipe into the ogg_sync framer */

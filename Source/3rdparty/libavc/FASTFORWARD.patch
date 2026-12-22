@@ -1,6 +1,6 @@
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ff_avc_glue.h libavc/common/ff_avc_glue.h
---- libavc/common/ff_avc_glue.h	1970-01-01 01:00:00
-+++ libavc/common/ff_avc_glue.h	2026-12-20 18:27:47
+--- libavc/common/ff_avc_glue.h
++++ libavc/common/ff_avc_glue.h
 @@ -0,0 +1,53 @@
 +/*
 + * ff_avc_glue.h - FastForward / SAS/C environment for the libavc H.264
@@ -56,8 +56,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
 +
 +#endif /* FF_AVC_GLUE_H */
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ff_avc_kabi.h libavc/common/ff_avc_kabi.h
---- libavc/common/ff_avc_kabi.h	1970-01-01 01:00:00
-+++ libavc/common/ff_avc_kabi.h	2026-12-21 22:25:00
+--- libavc/common/ff_avc_kabi.h
++++ libavc/common/ff_avc_kabi.h
 @@ -0,0 +1,66 @@
 +/*
 + * ff_avc_kabi.h - the contract between ff_avcdec_warp.c (68k, the
@@ -126,8 +126,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
 +
 +#endif /* FF_AVC_KABI_H */
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ff_avc_libc.c libavc/common/ff_avc_libc.c
---- libavc/common/ff_avc_libc.c	1970-01-01 01:00:00
-+++ libavc/common/ff_avc_libc.c	2026-12-20 18:51:31
+--- libavc/common/ff_avc_libc.c
++++ libavc/common/ff_avc_libc.c
 @@ -0,0 +1,42 @@
 +/*
 + * ff_avc_libc.c - C library pieces libavc needs in a LoadSeg plugin.
@@ -172,8 +172,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
 +
 +#endif
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ff_avcdec.c libavc/common/ff_avcdec.c
---- libavc/common/ff_avcdec.c	1970-01-01 01:00:00
-+++ libavc/common/ff_avcdec.c	2026-12-20 19:47:46
+--- libavc/common/ff_avcdec.c
++++ libavc/common/ff_avcdec.c
 @@ -0,0 +1,331 @@
 +/*
 + * ff_avcdec.c - see ff_avcdec.h.
@@ -507,8 +507,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
 +    ps->pf_free(ps->pv_ctx, ps, sizeof(ffavc_t));
 +}
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ff_avcdec.h libavc/common/ff_avcdec.h
---- libavc/common/ff_avcdec.h	1970-01-01 01:00:00
-+++ libavc/common/ff_avcdec.h	2026-12-20 19:47:43
+--- libavc/common/ff_avcdec.h
++++ libavc/common/ff_avcdec.h
 @@ -0,0 +1,101 @@
 +/*
 + * ff_avcdec.h - small, portable front end to the libavc H.264 decoder.
@@ -612,8 +612,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
 +
 +#endif /* FF_AVCDEC_H */
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ff_avcdec_warp.c libavc/common/ff_avcdec_warp.c
---- libavc/common/ff_avcdec_warp.c	1970-01-01 01:00:00
-+++ libavc/common/ff_avcdec_warp.c	2026-12-21 22:23:12
+--- libavc/common/ff_avcdec_warp.c
++++ libavc/common/ff_avcdec_warp.c
 @@ -0,0 +1,242 @@
 +/*
 + * ff_avcdec_warp.c - the ffavc_* API (ff_avcdec.h) over warp.library,
@@ -858,8 +858,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
 +    ps->pf_free(ps->pv_ctx, aw, sizeof(ffavc_warp_t));
 +}
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ih264_cabac_tables.h libavc/common/ih264_cabac_tables.h
---- libavc/common/ih264_cabac_tables.h	2026-12-22 18:52:05
-+++ libavc/common/ih264_cabac_tables.h	2026-12-20 18:28:51
+--- libavc/common/ih264_cabac_tables.h
++++ libavc/common/ih264_cabac_tables.h
 @@ -146,7 +146,7 @@
      BASE_MODE_FLAG = 460,
      MOTION_PREDICTION_FLAG_L0 = 463,
@@ -870,8 +870,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  } cabac_table_num_t;
  
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ih264_debug.h libavc/common/ih264_debug.h
---- libavc/common/ih264_debug.h	2026-12-22 18:52:05
-+++ libavc/common/ih264_debug.h	2026-12-20 18:29:02
+--- libavc/common/ih264_debug.h
++++ libavc/common/ih264_debug.h
 @@ -43,7 +43,10 @@
  /* Function Macros                                                           */
  /*****************************************************************************/
@@ -885,8 +885,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  {                                                                           \
      printf("\n[H264 DBG] %s/%d:: ", __FUNCTION__, __LINE__);                \
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ih264_defs.h libavc/common/ih264_defs.h
---- libavc/common/ih264_defs.h	2026-12-22 18:52:05
-+++ libavc/common/ih264_defs.h	2026-12-20 18:28:51
+--- libavc/common/ih264_defs.h
++++ libavc/common/ih264_defs.h
 @@ -61,7 +61,7 @@
      IH264_PROFILE_HIGH = 100,
      IH264_PROFILE_HIGH10 = 110,
@@ -1068,8 +1068,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  
  /*****************************************************************************/
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ih264_dpb_mgr.h libavc/common/ih264_dpb_mgr.h
---- libavc/common/ih264_dpb_mgr.h	2026-12-22 18:52:05
-+++ libavc/common/ih264_dpb_mgr.h	2026-12-20 18:28:51
+--- libavc/common/ih264_dpb_mgr.h
++++ libavc/common/ih264_dpb_mgr.h
 @@ -55,7 +55,7 @@
      INVALID = -1,
      UNUSED_FOR_REF = 0,
@@ -1080,8 +1080,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  
  /*****************************************************************************/
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ih264_platform_macros.h libavc/common/ih264_platform_macros.h
---- libavc/common/ih264_platform_macros.h	1970-01-01 01:00:00
-+++ libavc/common/ih264_platform_macros.h	2026-12-20 18:27:47
+--- libavc/common/ih264_platform_macros.h
++++ libavc/common/ih264_platform_macros.h
 @@ -0,0 +1,104 @@
 +/*
 + * ih264_platform_macros.h - FastForward platform header for libavc.
@@ -1188,8 +1188,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
 +
 +#endif /* _IH264_PLATFORM_MACROS_H_ */
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ih264_typedefs.h libavc/common/ih264_typedefs.h
---- libavc/common/ih264_typedefs.h	2026-12-22 18:52:05
-+++ libavc/common/ih264_typedefs.h	2026-12-20 18:27:55
+--- libavc/common/ih264_typedefs.h
++++ libavc/common/ih264_typedefs.h
 @@ -38,7 +38,7 @@
  #ifndef _IH264_TYPEDEFS_H_
  #define _IH264_TYPEDEFS_H_
@@ -1200,8 +1200,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  /* Unsigned data types                                                       */
  /*****************************************************************************/
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ithread.c libavc/common/ithread.c
---- libavc/common/ithread.c	2026-12-22 18:52:05
-+++ libavc/common/ithread.c	2026-12-20 18:29:23
+--- libavc/common/ithread.c
++++ libavc/common/ithread.c
 @@ -41,6 +41,46 @@
  
  
@@ -1256,8 +1256,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
 +
 +#endif /* FF_AVC_GLUE */
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ff_function_selector.c libavc/decoder/ff_function_selector.c
---- libavc/decoder/ff_function_selector.c	1970-01-01 01:00:00
-+++ libavc/decoder/ff_function_selector.c	2026-12-20 18:33:28
+--- libavc/decoder/ff_function_selector.c
++++ libavc/decoder/ff_function_selector.c
 @@ -0,0 +1,32 @@
 +/*
 + * ff_function_selector.c - FastForward architecture selector for the
@@ -1292,8 +1292,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
 +    ps_codec->e_processor_arch = ARCH_NA;
 +}
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ih264d.h libavc/decoder/ih264d.h
---- libavc/decoder/ih264d.h	2026-12-22 18:52:05
-+++ libavc/decoder/ih264d.h	2026-12-20 18:28:51
+--- libavc/decoder/ih264d.h
++++ libavc/decoder/ih264d.h
 @@ -80,7 +80,7 @@
  
      IH264D_VID_HDR_DEC_NUM_FRM_BUF_NOT_SUFFICIENT   = IVD_DUMMY_ELEMENT_FOR_CODEC_EXTENSIONS + 1,
@@ -1304,8 +1304,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  }IH264D_ERROR_CODES_T;
  
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ih264d_api.c libavc/decoder/ih264d_api.c
---- libavc/decoder/ih264d_api.c	2026-12-22 18:52:05
-+++ libavc/decoder/ih264d_api.c	2026-12-20 18:49:36
+--- libavc/decoder/ih264d_api.c
++++ libavc/decoder/ih264d_api.c
 @@ -103,7 +103,13 @@
  #define CODEC_RELEASE_VER       "05.00"
  #define CODEC_VENDOR            "ITTIAM"
@@ -1322,8 +1322,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
      snprintf(version_string, MAXVERSION_STRLEN,                                                     \
               "@(#)Id:%s_%s Ver:%s Released by %s",                                                  \
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ih264d_deblocking.h libavc/decoder/ih264d_deblocking.h
---- libavc/decoder/ih264d_deblocking.h	2026-12-22 18:52:05
-+++ libavc/decoder/ih264d_deblocking.h	2026-12-20 19:17:28
+--- libavc/decoder/ih264d_deblocking.h
++++ libavc/decoder/ih264d_deblocking.h
 @@ -74,22 +74,22 @@
                  const UWORD8 u1_cur_fld,
                  const UWORD8 u1_extra_top_edge);
@@ -1372,8 +1372,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
                                  WORD32 i4_strd_uv);
  
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ih264d_debug.h libavc/decoder/ih264d_debug.h
---- libavc/decoder/ih264d_debug.h	2026-12-22 18:52:05
-+++ libavc/decoder/ih264d_debug.h	2026-12-20 18:29:02
+--- libavc/decoder/ih264d_debug.h
++++ libavc/decoder/ih264d_debug.h
 @@ -33,7 +33,10 @@
   * \author  AI
   **************************************************************************
@@ -1387,8 +1387,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  #else //DEBUG_DEC
  #define H264_DEC_DEBUG_PRINT(...) {}
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ih264d_defs.h libavc/decoder/ih264d_defs.h
---- libavc/decoder/ih264d_defs.h	2026-12-22 18:52:05
-+++ libavc/decoder/ih264d_defs.h	2026-12-20 18:29:02
+--- libavc/decoder/ih264d_defs.h
++++ libavc/decoder/ih264d_defs.h
 @@ -34,7 +34,7 @@
   *
   ************************************************************************
@@ -1414,8 +1414,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  /** Profile Types*/
  #define BASE_PROFILE_IDC    66
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ih264d_process_bslice.c libavc/decoder/ih264d_process_bslice.c
---- libavc/decoder/ih264d_process_bslice.c	2026-12-22 18:52:05
-+++ libavc/decoder/ih264d_process_bslice.c	2026-12-20 18:55:18
+--- libavc/decoder/ih264d_process_bslice.c
++++ libavc/decoder/ih264d_process_bslice.c
 @@ -1388,17 +1388,17 @@
          /* reference list to handle of errors        */
          {
@@ -1547,8 +1547,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
              }
          }
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ih264d_process_pslice.c libavc/decoder/ih264d_process_pslice.c
---- libavc/decoder/ih264d_process_pslice.c	2026-12-22 18:52:05
-+++ libavc/decoder/ih264d_process_pslice.c	2026-12-20 18:55:18
+--- libavc/decoder/ih264d_process_pslice.c
++++ libavc/decoder/ih264d_process_pslice.c
 @@ -1112,17 +1112,17 @@
          /* reference list to handle of errors        */
          {
@@ -1596,8 +1596,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
          }
      }
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ih264d_structs.h libavc/decoder/ih264d_structs.h
---- libavc/decoder/ih264d_structs.h	2026-12-22 18:52:05
-+++ libavc/decoder/ih264d_structs.h	2026-12-20 18:28:51
+--- libavc/decoder/ih264d_structs.h
++++ libavc/decoder/ih264d_structs.h
 @@ -127,7 +127,7 @@
      PROC_INIT,
      PROC_START,
@@ -1608,8 +1608,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  
  /** Structure for the MV bank */
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ih264d_thread_compute_bs.c libavc/decoder/ih264d_thread_compute_bs.c
---- libavc/decoder/ih264d_thread_compute_bs.c	2026-12-22 18:52:05
-+++ libavc/decoder/ih264d_thread_compute_bs.c	2026-12-20 18:29:33
+--- libavc/decoder/ih264d_thread_compute_bs.c
++++ libavc/decoder/ih264d_thread_compute_bs.c
 @@ -445,8 +445,10 @@
                      ithread_yield();
                  }
@@ -1622,8 +1622,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
          }
      }
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ih264d_thread_parse_decode.c libavc/decoder/ih264d_thread_parse_decode.c
---- libavc/decoder/ih264d_thread_parse_decode.c	2026-12-22 18:52:05
-+++ libavc/decoder/ih264d_thread_parse_decode.c	2026-12-20 18:29:33
+--- libavc/decoder/ih264d_thread_parse_decode.c
++++ libavc/decoder/ih264d_thread_parse_decode.c
 @@ -490,8 +490,10 @@
                  nop_cnt = 8*128;
                  ithread_yield();
@@ -1636,8 +1636,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
          }
      }
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/iv.h libavc/decoder/iv.h
---- libavc/decoder/iv.h	2026-12-22 18:52:05
-+++ libavc/decoder/iv.h	2026-12-20 18:28:51
+--- libavc/decoder/iv.h
++++ libavc/decoder/iv.h
 @@ -62,7 +62,7 @@
  typedef enum {
      IV_STATUS_NA                                = 0x7FFFFFFF,
@@ -1664,8 +1664,8 @@ diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=
  
  /*****************************************************************************/
 diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ivd.h libavc/decoder/ivd.h
---- libavc/decoder/ivd.h	2026-12-22 18:52:05
-+++ libavc/decoder/ivd.h	2026-12-20 18:28:51
+--- libavc/decoder/ivd.h
++++ libavc/decoder/ivd.h
 @@ -98,7 +98,7 @@
  {
      SOC_NA                  = 0x7FFFFFFF,
