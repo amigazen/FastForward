@@ -1,0 +1,205 @@
+# Source/wasm/Makefile.host - build FastForward's WARP Wasm kernels
+#
+#     make -f Makefile.host [avc|vsink|rtg|mpv|mpa|all] WARP=/path/to/WARP
+#
+# Needs clang with the WebAssembly target and wasm-ld (Linux: the clang
+# and lld packages; Xcode's clang has no wasm32 target). Usually run on
+# the Linux build host by Source/tools/build-wasm-on-linux.sh, which
+# copies the results back:
+#
+#     avc.wasm   libavc H.264 decoder, for plugins/wasm/h264video.codec
+#     vsink.wasm planar.sink pixel work, for plugins/wasm/planar.sink
+#     rtg.wasm   rtg.sink pixel conversion, for plugins/wasm/rtg.sink
+#     mpv.wasm   MSSG MPEG-1/2 video decoder, for plugins/wasm/mpegvideo.codec
+#     mpa.wasm   minimp3 MPEG audio decoder, for plugins/wasm/mpegaudio.codec
+#
+# The plugins' smakefile then embeds each module with vasm incbin
+# (plugins/ff_avc_wasm.s) and links the alternative codec builds into
+# plugins/wasm/.
+#
+# Kernels are the same decoder sources the native plugins compile,
+# built freestanding for wasm32 (MVP + sign extension, which is what
+# warp.library implements), plus rt/ffw_rt.c (heap, a few libc pieces)
+# and WARP's kernel/warpkernel.c. memcpy, memmove, memset, memcmp and
+# strlen stay unresolved and become warp.library imports that run
+# natively on the host.
+
+CLANG    ?= clang
+WARP     ?= ../../../github/WARP
+WARPBIND ?= $(WARP)/tools/warpbind
+AVCDIR   ?= ../3rdparty/libavc
+
+WASMFLAGS = --target=wasm32 -mcpu=mvp -msign-ext -O2 \
+            -ffreestanding -nostdlib -fno-builtin-malloc -fno-builtin-free \
+            -Ishim -Irt -I$(WARP)/kernel \
+            -Wno-unused-parameter
+
+# 256 KB of Wasm stack: libavc's deepest frame is ~1.4 KB, but the
+# front end keeps its large ip/op structures on the stack.
+LDFLAGS = -Wl,--no-entry -Wl,--strip-all -Wl,--allow-undefined \
+          -Wl,-z,stack-size=262144
+
+# ---- avc: libavc H.264 (the objects of AVC_OBJS in plugins/smakefile)
+
+# FF_AVC_GLUE selects the single-task ithread.c, the fixed version
+# string and the empty debug macros, as on the Amiga; clang's own
+# <stdint.h> keeps the real 64-bit types. NDEBUG as on the Amiga.
+AVCFLAGS = -std=gnu99 -DFF_AVC_GLUE -DNDEBUG \
+           -I$(AVCDIR)/common -I$(AVCDIR)/decoder \
+           -Wno-everything
+
+AVCSRC = \
+	common/ff_avc_libc.c common/ff_avcdec.c common/ih264_buf_mgr.c \
+	common/ih264_cabac_tables.c common/ih264_cavlc_tables.c \
+	common/ih264_chroma_intra_pred_filters.c common/ih264_common_tables.c \
+	common/ih264_deblk_edge_filters.c common/ih264_deblk_tables.c \
+	common/ih264_disp_mgr.c common/ih264_dpb_mgr.c \
+	common/ih264_ihadamard_scaling.c common/ih264_inter_pred_filters.c \
+	common/ih264_iquant_itrans_recon.c common/ih264_list.c \
+	common/ih264_luma_intra_pred_filters.c common/ih264_mem_fns.c \
+	common/ih264_padding.c common/ih264_resi_trans_quant.c \
+	common/ih264_trans_data.c common/ih264_weighted_pred.c \
+	common/ithread.c \
+	decoder/ff_function_selector.c decoder/ih264d_api.c \
+	decoder/ih264d_bitstrm.c decoder/ih264d_cabac.c \
+	decoder/ih264d_cabac_init_tables.c decoder/ih264d_compute_bs.c \
+	decoder/ih264d_deblocking.c decoder/ih264d_dpb_mgr.c \
+	decoder/ih264d_format_conv.c decoder/ih264d_function_selector_generic.c \
+	decoder/ih264d_inter_pred.c decoder/ih264d_mb_utils.c \
+	decoder/ih264d_mvpred.c decoder/ih264d_nal.c \
+	decoder/ih264d_parse_bslice.c decoder/ih264d_parse_cabac.c \
+	decoder/ih264d_parse_cavlc.c decoder/ih264d_parse_headers.c \
+	decoder/ih264d_parse_islice.c decoder/ih264d_parse_mb_header.c \
+	decoder/ih264d_parse_pslice.c decoder/ih264d_parse_slice.c \
+	decoder/ih264d_process_bslice.c decoder/ih264d_process_intra_mb.c \
+	decoder/ih264d_process_pslice.c decoder/ih264d_quant_scaling.c \
+	decoder/ih264d_sei.c decoder/ih264d_tables.c \
+	decoder/ih264d_thread_compute_bs.c decoder/ih264d_thread_parse_decode.c \
+	decoder/ih264d_utils.c decoder/ih264d_vui.c
+
+all: avc vsink rtg mpv mpa
+
+avc: avc.wasm
+
+avc.wasm: avc/avc_kernel.c rt/ffw_rt.c rt/ffw_rt.h shim/*.h \
+          $(AVCDIR)/common/ff_avc_kabi.h $(AVCDIR)/common/ff_avcdec.h \
+          $(addprefix $(AVCDIR)/,$(AVCSRC)) \
+          $(WARP)/kernel/warpkernel.c $(WARP)/kernel/warpkernel.h
+	mkdir -p obj/avc
+	$(CLANG) $(WASMFLAGS) -std=gnu99 -c rt/ffw_rt.c -o obj/ffw_rt.o
+	$(CLANG) $(WASMFLAGS) -std=gnu99 -c $(WARP)/kernel/warpkernel.c -o obj/warpkernel.o
+	$(CLANG) $(WASMFLAGS) $(AVCFLAGS) -c avc/avc_kernel.c -o obj/avc/avc_kernel.o
+	for f in $(AVCSRC); do \
+	    $(CLANG) $(WASMFLAGS) $(AVCFLAGS) -c $(AVCDIR)/$$f \
+	        -o obj/avc/$$(basename $$f .c).o || exit 1; \
+	done
+	$(CLANG) --target=wasm32 -nostdlib $(LDFLAGS) -o $@ \
+	    obj/avc/*.o obj/ffw_rt.o obj/warpkernel.o
+	$(WARPBIND) --check $@
+
+# ---- vsink: planar.sink's per-frame pixel work (plugins/vsink_render_warp.c)
+#
+# One file, no heap and no libc beyond the imports: the pen tables and
+# one row live in static data. The contract is plugins/vsink_kabi.h.
+
+VSINKFLAGS = -std=gnu99 -I../plugins -Wall -Wno-unused-parameter
+VSINKLDFLAGS = -Wl,--no-entry -Wl,--strip-all -Wl,--allow-undefined \
+               -Wl,-z,stack-size=65536
+
+vsink: vsink.wasm
+
+vsink.wasm: vsink/vsink_kernel.c ../plugins/vsink_kabi.h \
+            $(WARP)/kernel/warpkernel.c $(WARP)/kernel/warpkernel.h
+	mkdir -p obj/vsink
+	$(CLANG) $(WASMFLAGS) -std=gnu99 -c $(WARP)/kernel/warpkernel.c -o obj/vsink/warpkernel.o
+	$(CLANG) $(WASMFLAGS) $(VSINKFLAGS) -c vsink/vsink_kernel.c -o obj/vsink/vsink_kernel.o
+	$(CLANG) --target=wasm32 -nostdlib $(VSINKLDFLAGS) -o $@ \
+	    obj/vsink/vsink_kernel.o obj/vsink/warpkernel.o
+	$(WARPBIND) --check $@
+
+# ---- rtg: rtg.sink's pixel conversion (plugins/rtg_render_warp.c)
+#
+# The kernel includes plugins/rtg_conv.c, the converter the native
+# rtg.sink compiles, so both builds write the same bytes. No heap; the
+# contract is plugins/rtg_kabi.h.
+
+RTGFLAGS = -std=gnu99 -I../plugins -Wall -Wno-unused-parameter
+
+rtg: rtg.wasm
+
+rtg.wasm: rtg/rtg_kernel.c ../plugins/rtg_conv.c ../plugins/rtg_conv.h \
+          ../plugins/rtg_kabi.h \
+          $(WARP)/kernel/warpkernel.c $(WARP)/kernel/warpkernel.h
+	mkdir -p obj/rtg
+	$(CLANG) $(WASMFLAGS) -std=gnu99 -c $(WARP)/kernel/warpkernel.c -o obj/rtg/warpkernel.o
+	$(CLANG) $(WASMFLAGS) $(RTGFLAGS) -c rtg/rtg_kernel.c -o obj/rtg/rtg_kernel.o
+	$(CLANG) --target=wasm32 -nostdlib $(VSINKLDFLAGS) -o $@ \
+	    obj/rtg/rtg_kernel.o obj/rtg/warpkernel.o
+	$(WARPBIND) --check $@
+
+# ---- mpv: MPEG-1/2 video, the MSSG core (plugins/mpegvideo_warp.c)
+#
+# The native build's decoder unchanged: plugins/mpegvideo_adapter.c and
+# the MSSG objects of MPEGDEC_OBJS in plugins/smakefile, less
+# spatscal.c, subspic.c and idctref.c (their entry points are empty in
+# mpv_kernel.c: they sit behind flags the adapter keeps off, and need
+# files or libm). Of systems.c only the 32-bit bit readers are used;
+# wasm-ld drops its unused system-stream parser (and with it the exit()
+# calls). The core is compiled with -D__SASC: in it,
+# __SASC means exactly "no hosted C runtime" (no printf, read() or file
+# output), which is what a kernel needs too. mpv/shim provides the
+# exec types and the adapter's AllocMem/FreeMem/CopyMem over the heap.
+# The contract is plugins/mpegvideo_kabi.h.
+
+MPVDIR   ?= ../plugins/mpegdec
+MPVFLAGS = -std=gnu99 -D__SASC -Impv/shim -I../plugins -I$(MPVDIR) \
+           -Wno-everything
+
+MPVSRC = getbits.c getvlc.c gethdr.c getpic.c getblk.c idct.c motion.c \
+         recon.c store.c systems.c
+
+mpv: mpv.wasm
+
+mpv.wasm: mpv/mpv_kernel.c mpv/shim/exec/types.h mpv/shim/exec/memory.h \
+          mpv/shim/proto/exec.h mpv/shim/fcntl.h rt/ffw_rt.c rt/ffw_rt.h \
+          shim/*.h ../plugins/mpegvideo_kabi.h ../plugins/mpegvideo_dec.h \
+          ../plugins/mpegvideo_adapter.c $(addprefix $(MPVDIR)/,$(MPVSRC)) \
+          $(MPVDIR)/*.h $(WARP)/kernel/warpkernel.c $(WARP)/kernel/warpkernel.h
+	mkdir -p obj/mpv
+	$(CLANG) $(WASMFLAGS) -std=gnu99 -c rt/ffw_rt.c -o obj/mpv/ffw_rt.o
+	$(CLANG) $(WASMFLAGS) -std=gnu99 -c $(WARP)/kernel/warpkernel.c -o obj/mpv/warpkernel.o
+	$(CLANG) $(WASMFLAGS) $(MPVFLAGS) -c mpv/mpv_kernel.c -o obj/mpv/mpv_kernel.o
+	$(CLANG) $(WASMFLAGS) $(MPVFLAGS) -c ../plugins/mpegvideo_adapter.c \
+	    -o obj/mpv/mpegvideo_adapter.o
+	for f in $(MPVSRC); do \
+	    $(CLANG) $(WASMFLAGS) $(MPVFLAGS) -c $(MPVDIR)/$$f \
+	        -o obj/mpv/$$(basename $$f .c).o || exit 1; \
+	done
+	$(CLANG) --target=wasm32 -nostdlib $(LDFLAGS) -o $@ obj/mpv/*.o
+	$(WARPBIND) --check $@
+
+# ---- mpa: MPEG audio, minimp3 (plugins/ff_mpadec_warp.c)
+#
+# minimp3 (3rdparty/minimp3, CC0, unmodified) without SIMD. No heap: the
+# decoder state is static and its ~16 KB of scratch is on the 64 KB
+# Wasm stack. The contract is plugins/ff_mpa_kabi.h.
+
+MP3DIR  ?= ../3rdparty/minimp3
+MPAFLAGS = -std=gnu99 -I../plugins -I$(MP3DIR) -Wall -Wno-unused-parameter \
+           -Wno-unused-function
+
+mpa: mpa.wasm
+
+mpa.wasm: mpa/mpa_kernel.c ../plugins/ff_mpa_kabi.h $(MP3DIR)/minimp3.h \
+          shim/*.h $(WARP)/kernel/warpkernel.c $(WARP)/kernel/warpkernel.h
+	mkdir -p obj/mpa
+	$(CLANG) $(WASMFLAGS) -std=gnu99 -c $(WARP)/kernel/warpkernel.c -o obj/mpa/warpkernel.o
+	$(CLANG) $(WASMFLAGS) $(MPAFLAGS) -c mpa/mpa_kernel.c -o obj/mpa/mpa_kernel.o
+	$(CLANG) --target=wasm32 -nostdlib $(VSINKLDFLAGS) -o $@ \
+	    obj/mpa/mpa_kernel.o obj/mpa/warpkernel.o
+	$(WARPBIND) --check $@
+
+clean:
+	rm -rf obj avc.wasm vsink.wasm rtg.wasm mpv.wasm mpa.wasm
+
+.PHONY: all avc vsink rtg mpv mpa clean

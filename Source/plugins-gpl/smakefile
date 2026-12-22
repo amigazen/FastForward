@@ -1,0 +1,239 @@
+#
+# plugins-gpl/smakefile - optional GPL-licensed codec plugins
+#
+# NOT built from Source/plugins/smakefile "all". Build explicitly:
+#   smake -f smakefile gpl_plugins
+#   smake -f smakefile wasm          (the Wasm builds, into wasm/)
+#
+
+CC      = sc
+LD      = slink
+INCDIR  = /include
+# CPU=68020: the GPL codecs (AAC, MPEG-4 ASP, AC-3) are far beyond a 68000
+# anyway, and with CPU=68000 every 32-bit multiply (IDCT, dequant, motion
+# compensation, fixed-point filters) becomes a utility.library call
+# instead of an inline MULS.L. The codecs refuse to open on a 68000.
+CFLAGS  = nostackcheck strmerge CPU=68020 CODE=FAR INCLUDEDIR $(INCDIR) INCLUDEDIR faad2 INCLUDEDIR xvid
+
+# Shared engine/plugin headers. Every object depends on them, so a
+# change to a struct layout (library base, FFHost, FFBuffer...) forces a
+# full recompile instead of linking objects built against the old
+# layout (which corrupted memory: RemSemaphore / free list alerts).
+FF_HDRS = /include/fastforward/ff_internal.h /include/libraries/fastforward.h \
+	/include/libraries/ffplugin.h /include/fastforward/ff_log.h
+
+GPL_PLUGINS = a52.codec aac.codec mpeg4video.codec wma.codec
+
+gpl_plugins: $(GPL_PLUGINS)
+
+# a52.codec: liba52 0.7.4 (float). a52dec/config.h maps liba52's
+# malloc/free to a52_codec.c (FFHost) and cos/sin/sqrt to
+# mathieeedoubtrans.library, so sc.lib/scm.lib supply only compiler and
+# software-float helpers; a52_codec.c stubs the C-startup hooks they
+# reference (as plugins/ra288_codec.c does). liba52's sources include
+# "config.h" and <inttypes.h> from their own directory: SAS/C resolves
+# quoted includes against the current directory and INCLUDEDIR, not the
+# source file's directory, hence A52_CFLAGS puts a52dec first.
+A52_CFLAGS = nostackcheck strmerge CPU=68020 CODE=FAR INCLUDEDIR a52dec INCLUDEDIR $(INCDIR)
+
+A52_OBJS = a52dec/bitstream.o a52dec/parse.o a52dec/imdct.o \
+	a52dec/bit_allocate.o a52dec/downmix.o
+
+a52.codec: a52_codec_extheader.o a52_codec.o a52_stubs.o $(A52_OBJS)
+	$(LD) a52_codec_extheader.o a52_codec.o a52_stubs.o $(A52_OBJS) LIB sc:lib/sc.lib LIB sc:lib/scm.lib SC SD ND TO $@
+
+a52_stubs.o: a52_stubs.c $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ a52_stubs.c
+
+# smake does not apply the a52dec/%.o pattern rule (it fell back to its
+# built-in rule, without A52_CFLAGS), so each object has its own rule.
+a52dec/bitstream.o: a52dec/bitstream.c $(FF_HDRS)
+	$(CC) $(A52_CFLAGS) OBJECTNAME $@ a52dec/bitstream.c
+
+a52dec/parse.o: a52dec/parse.c $(FF_HDRS)
+	$(CC) $(A52_CFLAGS) OBJECTNAME $@ a52dec/parse.c
+
+a52dec/imdct.o: a52dec/imdct.c $(FF_HDRS)
+	$(CC) $(A52_CFLAGS) OBJECTNAME $@ a52dec/imdct.c
+
+a52dec/bit_allocate.o: a52dec/bit_allocate.c $(FF_HDRS)
+	$(CC) $(A52_CFLAGS) OBJECTNAME $@ a52dec/bit_allocate.c
+
+a52dec/downmix.o: a52dec/downmix.c $(FF_HDRS)
+	$(CC) $(A52_CFLAGS) OBJECTNAME $@ a52dec/downmix.c
+
+a52_codec.o: a52_codec.c a52dec/config.h a52dec/a52.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ a52_codec.c
+
+FAAD2_OBJS = faad2/bits.o faad2/cfft.o faad2/common.o faad2/decoder.o \
+	 faad2/drc.o faad2/drm_dec.o faad2/error.o faad2/ff_faad_glue.o \
+	 faad2/ff_int64.o faad2/filtbank.o faad2/hcr.o faad2/huffman.o \
+	 faad2/ic_predict.o faad2/is.o faad2/lt_predict.o faad2/mdct.o \
+	 faad2/mp4.o faad2/ms.o faad2/output.o faad2/pns.o faad2/ps_dec.o \
+	 faad2/ps_syntax.o faad2/pulse.o faad2/rvlc.o faad2/sbr_dct.o \
+	 faad2/sbr_dec.o faad2/sbr_e_nf.o faad2/sbr_fbt.o faad2/sbr_hfadj.o \
+	 faad2/sbr_hfgen.o faad2/sbr_huff.o faad2/sbr_qmf.o faad2/sbr_syntax.o \
+	 faad2/sbr_tf_grid.o faad2/specrec.o faad2/ssr.o faad2/ssr_fb.o \
+	 faad2/ssr_ipqf.o faad2/syntax.o faad2/tns.o
+
+# FAAD2 is configured by faad2/common.h under __SASC (FIXED_POINT,
+# FF_NO_INT64, libc shims in faad2/ff_faad_glue.c). SCOPTIONS here
+# matches Source/plugins (DATA=FARONLY, UTILLIB, CPU=68000); CODE=FAR in
+# CFLAGS because FAAD2 is >32 KB of code (PC-relative calls overflow).
+# sc.lib/scm.lib supply compiler helpers only (__CXAMEMCPY etc.); the
+# glue objects come first so allocation/qsort never pull startup code.
+#
+# aac_codec.c reaches FAAD2 only through ff_aacdec.h: here ff_aacdec.o
+# (FAAD2 as 68k code), in the Wasm build ff_aacdec_warp.o (see "smake
+# wasm" below). ff_aacdec_core.h is the part both share.
+aac.codec: aac_codec_extheader.o aac_codec.o ff_aacdec.o $(FAAD2_OBJS)
+	$(LD) aac_codec_extheader.o aac_codec.o ff_aacdec.o $(FAAD2_OBJS) LIB sc:lib/sc.lib sc:lib/scm.lib SC SD ND TO $@
+
+aac_codec.o: aac_codec.c ff_aacdec.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ aac_codec.c
+
+ff_aacdec.o: ff_aacdec.c ff_aacdec.h ff_aacdec_core.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ ff_aacdec.c
+
+# ---- Wasm builds (smake wasm) ---------------------------------------
+#
+# Alternative builds of the same plugins, written to wasm/: same file
+# names, same fourccs, but the decoder core runs as a WARP Wasm kernel
+# through warp.library V50 (on the host PC under FS-UAE / WinUAE).
+# Install either the native or the wasm/ build of a plugin, not both; a
+# wasm/ plugin does not open without warp.library. See
+# Docs/WASM_BUILDS.md.
+#
+# The kernels (wasm/*.wasm) are built on Linux with
+# Source/tools/build-wasm-on-linux.sh (plugins-gpl/wasm/Makefile.host);
+# vasm incbins them into a code hunk (ff_*_wasm.s), which must stay
+# last on the link line. ff_warp.o is the shared warp.library glue,
+# compiled here from Source/plugins/ff_warp.c.
+WASM_PLUGINS = wasm/aac.codec wasm/mpeg4video.codec
+
+wasm: $(WASM_PLUGINS)
+
+WASM_CFLAGS = $(CFLAGS) INCLUDEDIR /plugins
+
+ff_warp.o: /plugins/ff_warp.c /plugins/ff_warp.h $(FF_HDRS)
+	$(CC) $(WASM_CFLAGS) OBJECTNAME $@ /plugins/ff_warp.c
+
+# wasm/aac.codec: aac_codec.o unchanged, with ff_aacdec_warp.o (the
+# ffaac_* API over warp.library) in place of ff_aacdec.o and the FAAD2
+# objects, which are inside aac.wasm.
+wasm/aac.codec: aac_codec_extheader.o aac_codec.o ff_aacdec_warp.o ff_warp.o ff_aac_wasm.o
+	-makedir wasm >NIL:
+	$(LD) aac_codec_extheader.o aac_codec.o ff_aacdec_warp.o ff_warp.o ff_aac_wasm.o LIB sc:lib/sc.lib sc:lib/scm.lib SC SD ND TO $@
+
+ff_aacdec_warp.o: ff_aacdec_warp.c ff_aacdec.h ff_aac_kabi.h /plugins/ff_warp.h $(FF_HDRS)
+	$(CC) $(WASM_CFLAGS) OBJECTNAME $@ ff_aacdec_warp.c
+
+ff_aac_wasm.o: ff_aac_wasm.s wasm/aac.wasm
+	vasmm68k_mot -Fhunk -quiet -Iwasm -o ff_aac_wasm.o ff_aac_wasm.s
+
+# wasm/mpeg4video.codec: mpeg4video_codec.o unchanged, with
+# ff_m4vdec_warp.o (the ffm4v_* API over warp.library) in place of
+# ff_m4vdec.o and the xvid objects, which are inside m4v.wasm.
+wasm/mpeg4video.codec: mpeg4video_codec_extheader.o mpeg4video_codec.o ff_m4vdec_warp.o ff_warp.o ff_m4v_wasm.o
+	-makedir wasm >NIL:
+	$(LD) mpeg4video_codec_extheader.o mpeg4video_codec.o ff_m4vdec_warp.o ff_warp.o ff_m4v_wasm.o LIB sc:lib/sc.lib sc:lib/scm.lib SC SD ND TO $@
+
+ff_m4vdec_warp.o: ff_m4vdec_warp.c ff_m4vdec.h ff_m4v_kabi.h /plugins/ff_warp.h $(FF_HDRS)
+	$(CC) $(WASM_CFLAGS) OBJECTNAME $@ ff_m4vdec_warp.c
+
+ff_m4v_wasm.o: ff_m4v_wasm.s wasm/m4v.wasm
+	vasmm68k_mot -Fhunk -quiet -Iwasm -o ff_m4v_wasm.o ff_m4v_wasm.s
+
+install-wasm: $(WASM_PLUGINS)
+	Copy $(WASM_PLUGINS) TO //SYS/Libs/FastForward/Plugins/
+
+XVID_OBJS = xvid/xvid.o xvid/ff_xvid_fast.o xvid/decoder.o xvid/bitstream/bitstream.o \
+	 xvid/bitstream/mbcoding.o xvid/bitstream/cbp.o xvid/dct/idct.o \
+	 xvid/dct/simple_idct.o xvid/dct/fdct.o xvid/image/image.o \
+	 xvid/image/colorspace.o xvid/image/interpolate8x8.o xvid/image/qpel.o \
+	 xvid/image/reduced.o xvid/image/postprocessing.o xvid/image/font.o \
+	 xvid/motion/gmc.o xvid/motion/motion_comp.o xvid/motion/sad.o \
+	 xvid/prediction/mbprediction.o xvid/quant/quant_h263.o \
+	 xvid/quant/quant_mpeg.o xvid/quant/quant_matrix.o \
+	 xvid/utils/mbtransquant.o xvid/utils/mem_align.o \
+	 xvid/utils/mem_transfer.o xvid/utils/emms.o xvid/utils/timer.o \
+	 xvid/ff_xvid_glue.o xvid/ff_xvid_stubs.o
+
+# mpeg4video.codec: xvidcore 1.2.2 decoder (plain C, FF_XVID_GLUE under
+# __SASC: see xvid/portab.h and xvid/ff_xvid_glue.c). Includes inside
+# xvid/ are relative to the xvid directory (INCLUDEDIR xvid).
+#
+# mpeg4video_codec.c reaches xvid only through ff_m4vdec.h: here
+# ff_m4vdec.o (xvid as 68k code), in the Wasm build ff_m4vdec_warp.o
+# (see "smake wasm" above). ff_m4vdec_core.h is the part both share.
+mpeg4video.codec: mpeg4video_codec_extheader.o mpeg4video_codec.o ff_m4vdec.o $(XVID_OBJS)
+	$(LD) mpeg4video_codec_extheader.o mpeg4video_codec.o ff_m4vdec.o $(XVID_OBJS) LIB sc:lib/sc.lib sc:lib/scm.lib SC SD ND TO $@
+
+mpeg4video_codec.o: mpeg4video_codec.c ff_m4vdec.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ mpeg4video_codec.c
+
+ff_m4vdec.o: ff_m4vdec.c ff_m4vdec.h ff_m4vdec_core.h xvid/xvid.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ ff_m4vdec.c
+
+# wma.codec: Rockbox fixed-point libwma (WMA v1/v2), see
+# libwma/FASTFORWARD_CHANGES.md. Own flags: libwma's includes are
+# <codecs/lib/...> relative to libwma/, plus the stdint.h shim in
+# libwma/ffinc (SAS/C has none); FF_WMA_NO_INT64 selects the 32-bit
+# arithmetic paths (ff_wma64.c). No faad2/xvid dirs here: faad2 has its
+# own mdct.h. wma_codec.c itself uses only libwma/ff_wma_api.h.
+WMA_CFLAGS = nostackcheck strmerge CPU=68020 CODE=FAR IDENTIFIERLENGTH=100 \
+	INCLUDEDIR $(INCDIR) INCLUDEDIR libwma/ffinc INCLUDEDIR libwma \
+	INCLUDEDIR libwma/codecs/lib INCLUDEDIR libwma/codecs/libwma \
+	DEFINE ROCKBOX DEFINE FF_WMA_NO_INT64 DEFINE NDEBUG
+
+WMA_OBJS = libwma/codecs/libwma/wmadeci.o libwma/codecs/libwma/wmafixed.o \
+	 libwma/codecs/lib/ffmpeg_bitstream.o libwma/codecs/lib/fft-ffmpeg.o \
+	 libwma/codecs/lib/mdct.o libwma/codecs/lib/mdct_lookup.o \
+	 libwma/ff_wma64.o libwma/ff_wma_glue.o libwma/ff_wma_api.o
+
+wma.codec: wma_codec_extheader.o wma_codec.o $(WMA_OBJS)
+	$(LD) wma_codec_extheader.o wma_codec.o $(WMA_OBJS) LIB sc:lib/sc.lib sc:lib/scm.lib SC SD ND TO $@
+
+libwma/codecs/libwma/wmadeci.o: libwma/codecs/libwma/wmadeci.c $(FF_HDRS)
+	$(CC) $(WMA_CFLAGS) OBJECTNAME $@ libwma/codecs/libwma/wmadeci.c
+
+libwma/codecs/libwma/wmafixed.o: libwma/codecs/libwma/wmafixed.c $(FF_HDRS)
+	$(CC) $(WMA_CFLAGS) OBJECTNAME $@ libwma/codecs/libwma/wmafixed.c
+
+libwma/codecs/lib/ffmpeg_bitstream.o: libwma/codecs/lib/ffmpeg_bitstream.c $(FF_HDRS)
+	$(CC) $(WMA_CFLAGS) OBJECTNAME $@ libwma/codecs/lib/ffmpeg_bitstream.c
+
+libwma/codecs/lib/fft-ffmpeg.o: libwma/codecs/lib/fft-ffmpeg.c $(FF_HDRS)
+	$(CC) $(WMA_CFLAGS) OBJECTNAME $@ libwma/codecs/lib/fft-ffmpeg.c
+
+libwma/codecs/lib/mdct.o: libwma/codecs/lib/mdct.c $(FF_HDRS)
+	$(CC) $(WMA_CFLAGS) OBJECTNAME $@ libwma/codecs/lib/mdct.c
+
+libwma/codecs/lib/mdct_lookup.o: libwma/codecs/lib/mdct_lookup.c $(FF_HDRS)
+	$(CC) $(WMA_CFLAGS) OBJECTNAME $@ libwma/codecs/lib/mdct_lookup.c
+
+libwma/ff_wma64.o: libwma/ff_wma64.c $(FF_HDRS)
+	$(CC) $(WMA_CFLAGS) OBJECTNAME $@ libwma/ff_wma64.c
+
+libwma/ff_wma_glue.o: libwma/ff_wma_glue.c $(FF_HDRS)
+	$(CC) $(WMA_CFLAGS) OBJECTNAME $@ libwma/ff_wma_glue.c
+
+libwma/ff_wma_api.o: libwma/ff_wma_api.c $(FF_HDRS)
+	$(CC) $(WMA_CFLAGS) OBJECTNAME $@ libwma/ff_wma_api.c
+
+a52dec/%.o: a52dec/%.c $(FF_HDRS)
+	$(CC) $(A52_CFLAGS) OBJECTNAME $@ $<
+
+faad2/%.o: faad2/%.c $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ $<
+
+xvid/%.o: xvid/%.c $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ $<
+
+%.o: %.c $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ $<
+
+clean:
+	delete force quiet #?.o faad2/#?.o a52dec/#?.o xvid/#?.o xvid/#?/#?.o
+	delete force quiet libwma/#?.o libwma/codecs/#?/#?.o
+	delete force quiet $(GPL_PLUGINS) $(WASM_PLUGINS)

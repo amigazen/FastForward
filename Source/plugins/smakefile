@@ -1,0 +1,1115 @@
+#
+# Source/plugins/smakefile - FastForward LoadSeg plugins
+#
+# All plugin sources live directly in this folder. Output filenames use
+# the plugin kind as their extension, matching normal Amiga naming:
+#   file.source
+#   pcm.demux
+#   pcm.codec
+#   audio.sink
+#   null.sink
+#
+# Amiga path conventions:
+#   /include    include directory in parent Source/ (one '/' = '..')
+#   /3rdparty/  vendored sources in parent Source/3rdparty/
+#   foo         file in current directory (no ./ prefix)
+#
+# NOTE: SAS/C does not understand '..' inside #include directives.
+# When a source pulls in a vendored header (e.g. tremor/ogg.h or a
+# libFLAC private header), the include must be written as a bare
+# "header.h" and the per-target compile rule below adds an extra
+# INCLUDEDIR pointing at the vendor directory. Plugin sources stick
+# with bare includes; only the smakefile knows about 3rdparty paths.
+
+CC      = sc
+LD      = slink
+INCDIR  = /include
+CFLAGS  = nostackcheck strmerge INCLUDEDIR $(INCDIR)
+
+TREMORDIR  = /3rdparty/tremor
+LIBFLACDIR = /3rdparty/libFLAC
+LIBOPUSDIR = /3rdparty/libopus
+AMIHTTPDIR = ///examples6/amihttp/SDK/Include_H
+MPEGDECDIR = mpegdec
+# RAPLAYDIR holds the vendored RealAudio decoder cores (decode144/decode288)
+RAPLAYDIR  = raplay
+# CYBERAVIDIR holds decoder cores adapted from the CyberAVI player
+# (msadpcm_dec, ...): display-independent rewrites that emit S16BE / RGB24.
+CYBERAVIDIR = cyberavi
+
+# Shared engine/plugin headers. Every object depends on them, so a
+# change to a struct layout (library base, FFHost, FFBuffer...) forces a
+# full recompile instead of linking objects built against the old
+# layout (which corrupted memory: RemSemaphore / free list alerts).
+FF_HDRS = /include/fastforward/ff_internal.h /include/libraries/fastforward.h \
+	/include/libraries/ffplugin.h /include/fastforward/ff_log.h
+
+PLUGINS = file.source
+PLUGINS = $(PLUGINS) http-live.source
+PLUGINS = $(PLUGINS) pcm.demux
+PLUGINS = $(PLUGINS) mov.demux
+PLUGINS = $(PLUGINS) avi.demux
+PLUGINS = $(PLUGINS) pcm.codec
+PLUGINS = $(PLUGINS) ima4.codec
+PLUGINS = $(PLUGINS) cvid.codec
+PLUGINS = $(PLUGINS) svq1.codec
+PLUGINS = $(PLUGINS) msvc.codec
+PLUGINS = $(PLUGINS) cdxl.demux
+PLUGINS = $(PLUGINS) cdxl.codec
+PLUGINS = $(PLUGINS) au.demux
+PLUGINS = $(PLUGINS) fpadpcm.demux
+PLUGINS = $(PLUGINS) rm.demux
+PLUGINS = $(PLUGINS) mpegaudio.demux
+PLUGINS = $(PLUGINS) mpeg.demux
+PLUGINS = $(PLUGINS) ts.demux
+PLUGINS = $(PLUGINS) ogg.demux
+PLUGINS = $(PLUGINS) flac.demux
+PLUGINS = $(PLUGINS) mkv.demux
+PLUGINS = $(PLUGINS) asf.demux
+PLUGINS = $(PLUGINS) mpegaudio.codec
+PLUGINS = $(PLUGINS) mpegvideo.codec
+PLUGINS = $(PLUGINS) vorbis.codec
+PLUGINS = $(PLUGINS) opus.codec
+PLUGINS = $(PLUGINS) flac.codec
+PLUGINS = $(PLUGINS) alac.codec
+PLUGINS = $(PLUGINS) fpadpcm.codec
+PLUGINS = $(PLUGINS) ra144.codec
+PLUGINS = $(PLUGINS) ra288.codec
+PLUGINS = $(PLUGINS) msadpcm.codec
+PLUGINS = $(PLUGINS) dviadpcm.codec
+PLUGINS = $(PLUGINS) mace.codec
+PLUGINS = $(PLUGINS) rpza.codec
+PLUGINS = $(PLUGINS) smc.codec
+PLUGINS = $(PLUGINS) qtrle.codec
+PLUGINS = $(PLUGINS) h264video.codec
+PLUGINS = $(PLUGINS) audio.sink
+PLUGINS = $(PLUGINS) planar.sink
+PLUGINS = $(PLUGINS) rtg.sink
+PLUGINS = $(PLUGINS) ham.sink
+PLUGINS = $(PLUGINS) null.sink
+PLUGINS = $(PLUGINS) scope.visual
+PLUGINS = $(PLUGINS) albumart.visual
+PLUGINS = $(PLUGINS) volume.filter
+PLUGINS = $(PLUGINS) fade.filter
+
+# AHI is a third-party package, not part of the base NDK include set.
+# Keep the real sink target available, but do not build it from "all"
+# unless the caller has installed AHI headers/libs and asks explicitly.
+OPTIONAL_PLUGINS = ahi.sink
+
+all: $(PLUGINS)
+
+file.source: file_source_extheader.o file_source.o
+	$(LD) file_source_extheader.o file_source.o SC SD ND TO $@
+
+http-live.source: http_live_source_extheader.o http_live_source.o
+	$(LD) http_live_source_extheader.o http_live_source.o SC SD ND TO $@
+
+pcm.demux: pcm_demux_extheader.o pcm_demux.o
+	$(LD) pcm_demux_extheader.o pcm_demux.o SC SD ND TO $@
+
+mov.demux: mov_demux_extheader.o mov_demux.o
+	$(LD) mov_demux_extheader.o mov_demux.o SC SD ND TO $@
+
+# avi.demux parses classic AVI 1.0 (Audio Video Interleave) files. It
+# walks the LIST 'hdrl' tree to capture per-stream metadata, finds the
+# LIST 'movi' run, and prefers the legacy 'idx1' index when present
+# (cheap O(N)); when idx1 is missing or unusable the demuxer falls
+# back to scanning movi chunk-by-chunk. Sample timestamps come from
+# the per-stream dwScale / dwRate / dwSampleSize fields with a
+# 32-bit-safe rational scaler. This is the container path that
+# finally exercises msvc.codec end-to-end (Microsoft Video 1 lives
+# almost exclusively in AVI), as well as cvid.codec / ima4.codec /
+# raw PCM audio when their fourccs surface in BITMAPINFOHEADER /
+# WAVEFORMATEX strf chunks. OpenDML / AVI 2.0 indices (>2 GiB files)
+# are not parsed - the legacy idx1 portion still works.
+avi.demux: avi_demux_extheader.o avi_demux.o
+	$(LD) avi_demux_extheader.o avi_demux.o SC SD ND TO $@
+
+pcm.codec: pcm_codec_extheader.o pcm_codec.o
+	$(LD) pcm_codec_extheader.o pcm_codec.o SC SD ND TO $@
+
+# pcm_convert.h holds the sample converters: rebuild when it changes.
+pcm_codec.o: pcm_codec.c pcm_convert.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ pcm_codec.c
+
+# ff_tags.h: shared container-metadata parsers (ID3, Vorbis comment, INFO).
+mpegaudio_demux.o: mpegaudio_demux.c ff_tags.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ mpegaudio_demux.c
+flac_demux.o: flac_demux.c ff_tags.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ flac_demux.c
+avi_demux.o: avi_demux.c ff_tags.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ avi_demux.c
+pcm_demux.o: pcm_demux.c ff_tags.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ pcm_demux.c
+rm_demux.o: rm_demux.c ff_tags.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ rm_demux.c
+mkv_demux.o: mkv_demux.c ff_tags.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ mkv_demux.c
+mov_demux.o: mov_demux.c ff_tags.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ mov_demux.c
+
+ima4.codec: ima4_codec_extheader.o ima4_codec.o
+	$(LD) ima4_codec_extheader.o ima4_codec.o SC SD ND TO $@
+
+cvid.codec: cvid_codec_extheader.o cvid_codec.o cvid_dec.o
+	$(LD) cvid_codec_extheader.o cvid_codec.o cvid_dec.o SC SD ND TO $@
+
+svq1.codec: svq1_codec_extheader.o svq1_codec.o svq1_dec.o
+	$(LD) svq1_codec_extheader.o svq1_codec.o svq1_dec.o SC SD ND TO $@
+
+# msvc.codec is a clean-room port of the AMP / Mike Melanson Microsoft
+# Video 1 (CRAM / WHAM) decoder. Native FastForward plugin: emits
+# packed FFVF_RGB24 frames at the demuxer-supplied resolution, and
+# keeps a persistent previous-frame buffer so AVI-style inter-frame
+# skip codes can leave pixels from the prior frame intact.
+msvc.codec: msvc_codec_extheader.o msvc_codec.o
+	$(LD) msvc_codec_extheader.o msvc_codec.o SC SD ND TO $@
+
+# cdxl.demux parses Commodore Dynamic Extended Library files (the
+# CD32 / CDTV streaming format: a flat sequence of self-describing
+# PAN frames, each carrying a colour map, planar bitmap and signed-8
+# PCM audio chunk). One frame per ~20 ms; the demuxer derives video
+# timestamps from the cumulative audio sample count at 11025 Hz so
+# the engine clock (driven by audio.sink) stays in sync.
+cdxl.demux: cdxl_demux_extheader.o cdxl_demux.o
+	$(LD) cdxl_demux_extheader.o cdxl_demux.o SC SD ND TO $@
+
+# cdxl.codec unpacks CDXL planar frames to FFVF_CHUNKY8 + palette when
+# the video sink negotiated indexed output; HAM and fallback paths still
+# emit FFVF_RGB24 (HAM via ham.sink when the engine selects it).
+cdxl.codec: cdxl_codec_extheader.o cdxl_codec.o
+	$(LD) cdxl_codec_extheader.o cdxl_codec.o SC SD ND TO $@
+
+# The per-frame pixel work is behind vsink_render.h: vsink_render.o here,
+# vsink_render_warp.o (a WARP Wasm kernel) in wasm/planar.sink.
+planar.sink: planar_sink_extheader.o planar_sink.o vsink_render.o
+	$(LD) planar_sink_extheader.o planar_sink.o vsink_render.o SC SD ND TO $@
+
+planar_sink.o: planar_sink.c vsink_priv.h vsink_render.h rtg_cgx.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ planar_sink.c
+vsink_render.o: vsink_render.c vsink_priv.h vsink_render.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ vsink_render.c
+
+# rtg.sink: the video sink for RTG screens (CyberGraphX / Picasso96).
+# planar.sink and rtg.sink share the video sink role; each declines the
+# other's targets in Configure, so install both. The pixel conversion is
+# rtg_conv.c (rtg_render.o calls it); wasm/rtg.sink runs the same
+# rtg_conv.c as a WARP Wasm kernel (rtg.wasm) instead.
+rtg.sink: rtg_sink_extheader.o rtg_sink.o rtg_render.o rtg_conv.o
+	$(LD) rtg_sink_extheader.o rtg_sink.o rtg_render.o rtg_conv.o SC SD ND TO $@
+
+rtg_sink.o: rtg_sink.c rtg_priv.h rtg_render.h rtg_kabi.h rtg_cgx.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ rtg_sink.c
+rtg_render.o: rtg_render.c rtg_priv.h rtg_render.h rtg_conv.h rtg_kabi.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ rtg_render.c
+rtg_conv.o: rtg_conv.c rtg_conv.h rtg_kabi.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ rtg_conv.c
+
+ham.sink: ham_sink_extheader.o ham_sink.o
+	$(LD) ham_sink_extheader.o ham_sink.o SC SD ND TO $@
+
+# QuickTime palette/block video codecs (CyberAVI decoder cores in
+# cyberavi/). mov.demux routes stsd FourCCs unchanged via cs_CodecFourCC.
+rpza.codec: rpza_codec_extheader.o rpza_codec.o \
+	cyberavi/qt_color.o cyberavi/rpza_dec.o
+	$(LD) rpza_codec_extheader.o rpza_codec.o \
+	cyberavi/qt_color.o cyberavi/rpza_dec.o SC SD ND TO $@
+
+smc.codec: smc_codec_extheader.o smc_codec.o \
+	cyberavi/qt_color.o cyberavi/smc_dec.o
+	$(LD) smc_codec_extheader.o smc_codec.o \
+	cyberavi/qt_color.o cyberavi/smc_dec.o SC SD ND TO $@
+
+qtrle.codec: qtrle_codec_extheader.o qtrle_codec.o \
+	cyberavi/qt_color.o cyberavi/qtrle_dec.o
+	$(LD) qtrle_codec_extheader.o qtrle_codec.o \
+	cyberavi/qt_color.o cyberavi/qtrle_dec.o SC SD ND TO $@
+
+ahi.sink: ahi_sink_extheader.o ahi_sink.o
+	$(LD) ahi_sink_extheader.o ahi_sink.o SC SD ND TO $@
+
+# audio.sink links LIB:amiga.lib for one reason: BeginIO(). The plugin
+# must NOT call SendIO() on its CMD_WRITE requests because amiga.lib /
+# exec.library SendIO() zeroes io_Flags before invoking the device's
+# BeginIO vector, which clears ADIOF_PERVOL. With ADIOF_PERVOL gone,
+# audio.device runs the DMA but never (re)loads ioa_Period / ioa_Volume,
+# so playback proceeds at the channel's last-known volume - zero on a
+# freshly-allocated channel - and the user hears silence even though
+# io_Error reads 0. amiga.lib/BeginIO() is the documented "pass through
+# without clearing io_Flags" entry point; see
+# SDK/NDK/NDK3.2R4/Autodocs/amiga_lib.doc and the ebMuse audio.c
+# reference for the same warning.
+audio.sink: audio_sink_extheader.o audio_sink.o
+	$(LD) audio_sink_extheader.o audio_sink.o LIB LIB:amiga.lib SC SD ND TO $@
+
+au.demux: au_demux_extheader.o au_demux.o
+	$(LD) au_demux_extheader.o au_demux.o SC SD ND TO $@
+
+# fpadpcm.demux recognises the flat FP_ADPCM ("ADPCMn") Amiga sample
+# format (Christian "FlowerPower" Buchner; ANSI-C MT_ADPCM port by
+# Tobias Seiler, Aminet util/pack). It strips the 10-byte header and
+# forwards the 2/3/4-bit payload as 'FPAD' packets to fpadpcm.codec.
+fpadpcm.demux: fpadpcm_demux_extheader.o fpadpcm_demux.o
+	$(LD) fpadpcm_demux_extheader.o fpadpcm_demux.o SC SD ND TO $@
+
+rm.demux: rm_demux_extheader.o rm_demux.o
+	$(LD) rm_demux_extheader.o rm_demux.o SC SD ND TO $@
+
+# mpegaudio.demux uses 32-bit integer divide / multiply for the
+# frame-size formula (e.g. 144 * bitrate * 1000 / samplerate). The
+# plugin SCOPTIONS sets NOUTILLIB and the source calls UMult32 /
+# UDivMod32 directly via proto/utility.h pragmas, so we do not need
+# any cross-conversion stubs, scm.lib, or DEFINE redirects: the only
+# requirement is utility.library, which the plugin opens itself in
+# MpaOpen() and stores in its UtilityBase global.
+mpegaudio.demux: mpegaudio_demux_extheader.o mpegaudio_demux.o
+	$(LD) mpegaudio_demux_extheader.o mpegaudio_demux.o SC SD ND TO $@
+
+mpeg.demux: mpeg_demux_extheader.o mpeg_demux.o
+	$(LD) mpeg_demux_extheader.o mpeg_demux.o SC SD ND TO $@
+
+ts.demux: ts_demux_extheader.o ts_demux.o
+	$(LD) ts_demux_extheader.o ts_demux.o SC SD ND TO $@
+
+# ogg.demux uses Tremor's libogg-equivalent framing (bitwise.o +
+# framing.o) so we don't vendor classic libogg separately. The two
+# ogg_demux_*.o objects compile against tremor/ogg.h (note: Tremor's
+# ogg API is pointer-based - ogg_sync_create / ogg_stream_create
+# rather than classic libogg's *_init).
+#
+# ff_tremor_alloc.o is the SAS/C glue that maps Tremor's libc-style
+# _ogg_malloc / _ogg_calloc / _ogg_realloc / _ogg_free to FFHost's
+# fh_Alloc / fh_Free, with an exec.library AllocMem fallback. Every
+# plugin that links Tremor objects must include it, otherwise slink
+# fails with "Undefined symbol _calloc".
+ogg.demux: ogg_demux_extheader.o ogg_demux.o \
+	/3rdparty/tremor/bitwise.o /3rdparty/tremor/framing.o \
+	/3rdparty/tremor/ff_tremor_alloc.o
+	$(LD) ogg_demux_extheader.o ogg_demux.o \
+	/3rdparty/tremor/bitwise.o /3rdparty/tremor/framing.o \
+	/3rdparty/tremor/ff_tremor_alloc.o SC SD ND TO $@
+
+flac.demux: flac_demux_extheader.o flac_demux.o
+	$(LD) flac_demux_extheader.o flac_demux.o SC SD ND TO $@
+
+mkv.demux: mkv_demux_extheader.o mkv_demux.o
+	$(LD) mkv_demux_extheader.o mkv_demux.o SC SD ND TO $@
+
+asf.demux: asf_demux_extheader.o asf_demux.o
+	$(LD) asf_demux_extheader.o asf_demux.o SC SD ND TO $@
+
+# mpegaudio_codec.c decodes only through ff_mpadec.h: here ff_mpadec.o
+# (mpega.library), in the Wasm build ff_mpadec_warp.o (minimp3 as a
+# WARP kernel, see "smake wasm" below).
+mpegaudio.codec: mpegaudio_codec_extheader.o mpegaudio_codec.o ff_mpadec.o
+	$(LD) mpegaudio_codec_extheader.o mpegaudio_codec.o ff_mpadec.o SC SD ND TO $@
+
+mpegaudio_codec.o: mpegaudio_codec.c ff_mpadec.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ mpegaudio_codec.c
+
+ff_mpadec.o: ff_mpadec.c ff_mpadec.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ ff_mpadec.c
+
+# mpegvideo.codec links the MSSG mpeg2dec core (plugins/mpegdec/) via
+# mpegvideo_adapter.c. MSSG sources retain their original copyright.
+MPEGDEC_OBJS = mpegdec/getbits.o mpegdec/getvlc.o mpegdec/gethdr.o \
+	mpegdec/getpic.o mpegdec/getblk.o mpegdec/idctref.o mpegdec/motion.o mpegdec/recon.o \
+	mpegdec/idct.o mpegdec/store.o mpegdec/spatscal.o mpegdec/subspic.o mpegdec/systems.o mpegvideo_adapter.o
+
+# MPEG video is far beyond a 68000, and with CPU=68000 every 32-bit
+# multiply in the IDCT and motion compensation is a utility.library
+# call. The decoder core is therefore built for 68020+ (MPVCPU), and
+# mpegvideo.codec refuses to open on a 68000. Set MPVCPU empty to build
+# a 68000 version. smake ignores the mpegdec/%.o pattern rule, so each
+# object has an explicit rule.
+MPVCPU = CPU=68020
+
+mpegdec/getbits.o: mpegdec/getbits.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(MPVCPU) INCLUDEDIR $(MPEGDECDIR) OBJECTNAME $@ $<
+
+mpegdec/getvlc.o: mpegdec/getvlc.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(MPVCPU) INCLUDEDIR $(MPEGDECDIR) OBJECTNAME $@ $<
+
+mpegdec/gethdr.o: mpegdec/gethdr.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(MPVCPU) INCLUDEDIR $(MPEGDECDIR) OBJECTNAME $@ $<
+
+mpegdec/getpic.o: mpegdec/getpic.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(MPVCPU) INCLUDEDIR $(MPEGDECDIR) OBJECTNAME $@ $<
+
+mpegdec/getblk.o: mpegdec/getblk.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(MPVCPU) INCLUDEDIR $(MPEGDECDIR) OBJECTNAME $@ $<
+
+mpegdec/idctref.o: mpegdec/idctref.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(MPVCPU) INCLUDEDIR $(MPEGDECDIR) OBJECTNAME $@ $<
+
+mpegdec/motion.o: mpegdec/motion.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(MPVCPU) INCLUDEDIR $(MPEGDECDIR) OBJECTNAME $@ $<
+
+mpegdec/recon.o: mpegdec/recon.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(MPVCPU) INCLUDEDIR $(MPEGDECDIR) OBJECTNAME $@ $<
+
+mpegdec/idct.o: mpegdec/idct.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(MPVCPU) INCLUDEDIR $(MPEGDECDIR) OBJECTNAME $@ $<
+
+mpegdec/store.o: mpegdec/store.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(MPVCPU) INCLUDEDIR $(MPEGDECDIR) OBJECTNAME $@ $<
+
+mpegdec/spatscal.o: mpegdec/spatscal.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(MPVCPU) INCLUDEDIR $(MPEGDECDIR) OBJECTNAME $@ $<
+
+mpegdec/subspic.o: mpegdec/subspic.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(MPVCPU) INCLUDEDIR $(MPEGDECDIR) OBJECTNAME $@ $<
+
+mpegdec/systems.o: mpegdec/systems.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(MPVCPU) INCLUDEDIR $(MPEGDECDIR) OBJECTNAME $@ $<
+
+mpegvideo.codec: mpegvideo_codec_extheader.o mpegvideo_codec.o $(MPEGDEC_OBJS)
+	$(LD) mpegvideo_codec_extheader.o mpegvideo_codec.o $(MPEGDEC_OBJS) LIB sc:lib/sc.lib lib sc:lib/scm.lib SC SD ND TO $@
+
+TREMOR_OBJS = /3rdparty/tremor/bitwise.o /3rdparty/tremor/framing.o \
+	/3rdparty/tremor/block.o /3rdparty/tremor/codebook.o \
+	/3rdparty/tremor/floor0.o /3rdparty/tremor/floor1.o \
+	/3rdparty/tremor/info.o /3rdparty/tremor/mapping0.o \
+	/3rdparty/tremor/mdct.o /3rdparty/tremor/registry.o \
+	/3rdparty/tremor/res012.o /3rdparty/tremor/sharedbook.o \
+	/3rdparty/tremor/synthesis.o /3rdparty/tremor/vorbisfile.o \
+	/3rdparty/tremor/window.o /3rdparty/tremor/ff_tremor_alloc.o
+
+vorbis.codec: vorbis_codec_extheader.o vorbis_codec.o $(TREMOR_OBJS)
+	$(LD) vorbis_codec_extheader.o vorbis_codec.o $(TREMOR_OBJS) SC SD ND TO $@
+
+# opus.codec: Opus decoder from libopus 1.3.1 (Xiph, BSD), vendored
+# decoder-only in /3rdparty/libopus (CELT + SILK, FIXED_POINT, generic
+# C; changes in FASTFORWARD_CHANGES.md there). config.h (HAVE_CONFIG_H)
+# selects the SAS/C glue: no 64-bit integers, allocation through the
+# plugin, and libopus' global pseudostack instead of VLAs/alloca.
+# Built CPU=68020 (inline 32-bit multiplies; the codec refuses to open
+# on a 68000) and CODE=FAR. IdentifierLength=100: SILK has long names.
+# DEFINE NDEBUG keeps celt_assert/silk_assert (and sc.lib stdio) out.
+# sc.lib supplies memcpy/memset/memmove. smake ignores pattern rules
+# for other directories, so every object has a rule.
+OPUSFLAGS = CPU=68020 CODE=FAR MemorySize=h IdentifierLength=100 DEFINE NDEBUG DEFINE HAVE_CONFIG_H INCLUDEDIR $(LIBOPUSDIR)
+
+OPUS_OBJS = $(LIBOPUSDIR)/CNG.o $(LIBOPUSDIR)/LPC_analysis_filter.o $(LIBOPUSDIR)/LPC_fit.o \
+	$(LIBOPUSDIR)/LPC_inv_pred_gain.o $(LIBOPUSDIR)/NLSF2A.o $(LIBOPUSDIR)/NLSF_decode.o \
+	$(LIBOPUSDIR)/NLSF_stabilize.o $(LIBOPUSDIR)/NLSF_unpack.o $(LIBOPUSDIR)/PLC.o \
+	$(LIBOPUSDIR)/bands.o $(LIBOPUSDIR)/bwexpander.o $(LIBOPUSDIR)/bwexpander_32.o \
+	$(LIBOPUSDIR)/celt.o $(LIBOPUSDIR)/celt_decoder.o $(LIBOPUSDIR)/celt_lpc.o \
+	$(LIBOPUSDIR)/code_signs.o $(LIBOPUSDIR)/cwrs.o $(LIBOPUSDIR)/dec_API.o \
+	$(LIBOPUSDIR)/decode_core.o $(LIBOPUSDIR)/decode_frame.o $(LIBOPUSDIR)/decode_indices.o \
+	$(LIBOPUSDIR)/decode_parameters.o $(LIBOPUSDIR)/decode_pitch.o $(LIBOPUSDIR)/decode_pulses.o \
+	$(LIBOPUSDIR)/decoder_set_fs.o $(LIBOPUSDIR)/entcode.o $(LIBOPUSDIR)/entdec.o \
+	$(LIBOPUSDIR)/entenc.o $(LIBOPUSDIR)/ff_opus64.o $(LIBOPUSDIR)/gain_quant.o \
+	$(LIBOPUSDIR)/init_decoder.o $(LIBOPUSDIR)/kiss_fft.o $(LIBOPUSDIR)/laplace.o \
+	$(LIBOPUSDIR)/lin2log.o $(LIBOPUSDIR)/log2lin.o $(LIBOPUSDIR)/mathops.o \
+	$(LIBOPUSDIR)/mdct.o $(LIBOPUSDIR)/modes.o $(LIBOPUSDIR)/opus.o \
+	$(LIBOPUSDIR)/opus_decoder.o $(LIBOPUSDIR)/opus_multistream.o $(LIBOPUSDIR)/opus_multistream_decoder.o \
+	$(LIBOPUSDIR)/pitch.o $(LIBOPUSDIR)/pitch_est_tables.o $(LIBOPUSDIR)/quant_bands.o \
+	$(LIBOPUSDIR)/rate.o $(LIBOPUSDIR)/resampler.o $(LIBOPUSDIR)/resampler_private_AR2.o \
+	$(LIBOPUSDIR)/resampler_private_IIR_FIR.o $(LIBOPUSDIR)/resampler_private_down_FIR.o $(LIBOPUSDIR)/resampler_private_up2_HQ.o \
+	$(LIBOPUSDIR)/resampler_rom.o $(LIBOPUSDIR)/shell_coder.o $(LIBOPUSDIR)/sort.o \
+	$(LIBOPUSDIR)/stereo_MS_to_LR.o $(LIBOPUSDIR)/stereo_decode_pred.o $(LIBOPUSDIR)/sum_sqr_shift.o \
+	$(LIBOPUSDIR)/table_LSF_cos.o $(LIBOPUSDIR)/tables_LTP.o $(LIBOPUSDIR)/tables_NLSF_CB_NB_MB.o \
+	$(LIBOPUSDIR)/tables_NLSF_CB_WB.o $(LIBOPUSDIR)/tables_gain.o $(LIBOPUSDIR)/tables_other.o \
+	$(LIBOPUSDIR)/tables_pitch_lag.o $(LIBOPUSDIR)/tables_pulses_per_block.o $(LIBOPUSDIR)/vq.o
+
+opus.codec: opus_codec_extheader.o opus_codec.o $(OPUS_OBJS)
+	$(LD) opus_codec_extheader.o opus_codec.o $(OPUS_OBJS) LIB sc:lib/sc.lib LIB sc:lib/scm.lib SC SD ND TO $@
+
+$(LIBOPUSDIR)/CNG.o: $(LIBOPUSDIR)/CNG.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/LPC_analysis_filter.o: $(LIBOPUSDIR)/LPC_analysis_filter.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/LPC_fit.o: $(LIBOPUSDIR)/LPC_fit.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/LPC_inv_pred_gain.o: $(LIBOPUSDIR)/LPC_inv_pred_gain.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/NLSF2A.o: $(LIBOPUSDIR)/NLSF2A.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/NLSF_decode.o: $(LIBOPUSDIR)/NLSF_decode.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/NLSF_stabilize.o: $(LIBOPUSDIR)/NLSF_stabilize.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/NLSF_unpack.o: $(LIBOPUSDIR)/NLSF_unpack.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/PLC.o: $(LIBOPUSDIR)/PLC.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/bands.o: $(LIBOPUSDIR)/bands.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/bwexpander.o: $(LIBOPUSDIR)/bwexpander.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/bwexpander_32.o: $(LIBOPUSDIR)/bwexpander_32.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/celt.o: $(LIBOPUSDIR)/celt.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/celt_decoder.o: $(LIBOPUSDIR)/celt_decoder.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/celt_lpc.o: $(LIBOPUSDIR)/celt_lpc.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/code_signs.o: $(LIBOPUSDIR)/code_signs.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/cwrs.o: $(LIBOPUSDIR)/cwrs.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/dec_API.o: $(LIBOPUSDIR)/dec_API.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/decode_core.o: $(LIBOPUSDIR)/decode_core.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/decode_frame.o: $(LIBOPUSDIR)/decode_frame.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/decode_indices.o: $(LIBOPUSDIR)/decode_indices.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/decode_parameters.o: $(LIBOPUSDIR)/decode_parameters.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/decode_pitch.o: $(LIBOPUSDIR)/decode_pitch.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/decode_pulses.o: $(LIBOPUSDIR)/decode_pulses.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/decoder_set_fs.o: $(LIBOPUSDIR)/decoder_set_fs.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/entcode.o: $(LIBOPUSDIR)/entcode.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/entdec.o: $(LIBOPUSDIR)/entdec.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/entenc.o: $(LIBOPUSDIR)/entenc.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/ff_opus64.o: $(LIBOPUSDIR)/ff_opus64.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/gain_quant.o: $(LIBOPUSDIR)/gain_quant.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/init_decoder.o: $(LIBOPUSDIR)/init_decoder.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/kiss_fft.o: $(LIBOPUSDIR)/kiss_fft.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/laplace.o: $(LIBOPUSDIR)/laplace.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/lin2log.o: $(LIBOPUSDIR)/lin2log.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/log2lin.o: $(LIBOPUSDIR)/log2lin.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/mathops.o: $(LIBOPUSDIR)/mathops.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/mdct.o: $(LIBOPUSDIR)/mdct.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/modes.o: $(LIBOPUSDIR)/modes.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/opus.o: $(LIBOPUSDIR)/opus.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/opus_decoder.o: $(LIBOPUSDIR)/opus_decoder.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/opus_multistream.o: $(LIBOPUSDIR)/opus_multistream.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/opus_multistream_decoder.o: $(LIBOPUSDIR)/opus_multistream_decoder.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/pitch.o: $(LIBOPUSDIR)/pitch.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/pitch_est_tables.o: $(LIBOPUSDIR)/pitch_est_tables.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/quant_bands.o: $(LIBOPUSDIR)/quant_bands.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/rate.o: $(LIBOPUSDIR)/rate.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/resampler.o: $(LIBOPUSDIR)/resampler.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/resampler_private_AR2.o: $(LIBOPUSDIR)/resampler_private_AR2.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/resampler_private_IIR_FIR.o: $(LIBOPUSDIR)/resampler_private_IIR_FIR.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/resampler_private_down_FIR.o: $(LIBOPUSDIR)/resampler_private_down_FIR.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/resampler_private_up2_HQ.o: $(LIBOPUSDIR)/resampler_private_up2_HQ.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/resampler_rom.o: $(LIBOPUSDIR)/resampler_rom.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/shell_coder.o: $(LIBOPUSDIR)/shell_coder.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/sort.o: $(LIBOPUSDIR)/sort.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/stereo_MS_to_LR.o: $(LIBOPUSDIR)/stereo_MS_to_LR.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/stereo_decode_pred.o: $(LIBOPUSDIR)/stereo_decode_pred.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/sum_sqr_shift.o: $(LIBOPUSDIR)/sum_sqr_shift.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/table_LSF_cos.o: $(LIBOPUSDIR)/table_LSF_cos.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/tables_LTP.o: $(LIBOPUSDIR)/tables_LTP.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/tables_NLSF_CB_NB_MB.o: $(LIBOPUSDIR)/tables_NLSF_CB_NB_MB.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/tables_NLSF_CB_WB.o: $(LIBOPUSDIR)/tables_NLSF_CB_WB.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/tables_gain.o: $(LIBOPUSDIR)/tables_gain.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/tables_other.o: $(LIBOPUSDIR)/tables_other.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/tables_pitch_lag.o: $(LIBOPUSDIR)/tables_pitch_lag.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/tables_pulses_per_block.o: $(LIBOPUSDIR)/tables_pulses_per_block.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+$(LIBOPUSDIR)/vq.o: $(LIBOPUSDIR)/vq.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+# flac.codec decodes with flac_dec.c, FastForward's own 32-bit integer
+# FLAC decoder (libFLAC in /3rdparty/libFLAC needs 64-bit integers and
+# <stdint.h>, which SAS/C lacks, so it is not linked). The wrapper owns a
+# refcounted UtilityBase for the UTILLIB 32-bit multiplies; no link libs.
+flac.codec: flac_codec_extheader.o flac_codec.o flac_dec.o
+	$(LD) flac_codec_extheader.o flac_codec.o flac_dec.o SC SD ND TO $@
+
+# alac.codec wraps David Hammerton's MIT ALAC decoder (alac_dec.c, 16-bit
+# mono/stereo). alac_dec.c uses memset/memcpy, so sc.lib is linked; the
+# wrapper stubs the C-startup hooks (as h264video.codec does).
+alac.codec: alac_codec_extheader.o alac_codec.o alac_dec.o
+	$(LD) alac_codec_extheader.o alac_codec.o alac_dec.o LIB sc:lib/sc.lib SC SD ND TO $@
+
+# fpadpcm.codec decodes FP_ADPCM 2/3/4-bit audio to S16BE PCM. The
+# decode core fpadpcm_dec.c is Public Domain (MT_ADPCM); the wrapper
+# opens utility.library itself for the 32-bit math the decode tables
+# need under the plugin SCOPTIONS (UTILLIB), so no extra link libs.
+fpadpcm.codec: fpadpcm_codec_extheader.o fpadpcm_codec.o fpadpcm_dec.o
+	$(LD) fpadpcm_codec_extheader.o fpadpcm_codec.o fpadpcm_dec.o SC SD ND TO $@
+
+ra144.codec: ra144_codec_extheader.o ra144_codec.o
+	$(LD) ra144_codec_extheader.o ra144_codec.o SC SD ND TO $@
+
+# ra288.codec includes RAPlay's floating-point 28_8 CELP core. scm.lib
+# supplies the software double arithmetic the decoder needs (same as
+# mpegvideo.codec, which links these two libraries identically). The one
+# wrinkle is exp()/log10(): taking those from sc.lib would drag the
+# C-startup exit handler __XCEXIT into a DATA=FARONLY LoadSeg plugin (no
+# startup to satisfy it) and leave near references in the segment (slink
+# warning 627). ra288_codec.c sidesteps that by routing exp/log10 through
+# mathieeedoubtrans.library (opened via the host). sc.lib still references the
+# C-startup hooks _XCEXIT / __chkabort / _CXBRK, which a DATA=FARONLY LoadSeg
+# plugin has no startup to define; ra288_codec.c provides empty stubs for them
+# (the same trick LibInit.c uses), so no slink DEFINE redirects are needed.
+ra288.codec: ra288_codec_extheader.o ra288_codec.o
+	$(LD) ra288_codec_extheader.o ra288_codec.o LIB sc:lib/sc.lib LIB sc:lib/scm.lib SC SD ND TO $@
+
+msadpcm.codec: msadpcm_codec_extheader.o msadpcm_codec.o cyberavi/msadpcm_dec.o
+	$(LD) msadpcm_codec_extheader.o msadpcm_codec.o cyberavi/msadpcm_dec.o SC SD ND TO $@
+
+dviadpcm.codec: dviadpcm_codec_extheader.o dviadpcm_codec.o cyberavi/dviadpcm_dec.o
+	$(LD) dviadpcm_codec_extheader.o dviadpcm_codec.o cyberavi/dviadpcm_dec.o SC SD ND TO $@
+
+# mace.codec decodes QuickTime MACE 3:1 ('MAC3') and 6:1 ('MAC6') audio.
+# mov.demux passes the stsd data_format FourCC through cs_CodecFourCC
+# unchanged. The decoder core is a C89 rewrite of Thore Boeckelmann's
+# CyberQT DecodeMACE.c; per-channel state persists across packets.
+# IGNORE=62 silences benign SAS/C short-range warnings from the
+# coefficient tables (same as ra144.codec).
+mace.codec: mace_codec_extheader.o mace_codec.o cyberavi/mace_dec.o
+	$(LD) mace_codec_extheader.o mace_codec.o cyberavi/mace_dec.o SC SD ND TO $@
+
+# h264video.codec: H.264 decoder from Android libavc (Apache-2.0,
+# vendored in /3rdparty/libavc, changes in FASTFORWARD_CHANGES.md there).
+# Plain C: ff_avc_glue.h supplies the integer types and
+# ff_function_selector.c the generic (non-SIMD) kernels. Built CPU=68020
+# (inline 32-bit multiplies) and CODE=FAR (well over 32 KB of code); the
+# codec refuses to open on a 68000. sc.lib supplies memcpy/memset/strlen
+# and the compiler helpers; ff_avc_libc.o supplies qsort. smake ignores
+# pattern rules for other directories, so every object has a rule.
+# IdentifierLength=100: libavc has many names that only differ after
+# 32 characters (SAS/C default), e.g. the SEI mastering-display limits.
+# MemorySize=h: the larger tables and functions need the big compiler heap.
+# DEFINE NDEBUG: libavc asserts would pull sc.lib stdio and its startup
+# constructors (_construct.c, near data) into the plugin.
+AVCDIR   = /3rdparty/libavc
+AVCFLAGS = CPU=68020 CODE=FAR MemorySize=h IdentifierLength=100 DEFINE NDEBUG INCLUDEDIR $(AVCDIR)/common INCLUDEDIR $(AVCDIR)/decoder
+
+AVC_OBJS = $(AVCDIR)/common/ff_avc_libc.o $(AVCDIR)/common/ff_avcdec.o \
+	$(AVCDIR)/common/ih264_buf_mgr.o $(AVCDIR)/common/ih264_cabac_tables.o \
+	$(AVCDIR)/common/ih264_cavlc_tables.o \
+	$(AVCDIR)/common/ih264_chroma_intra_pred_filters.o \
+	$(AVCDIR)/common/ih264_common_tables.o \
+	$(AVCDIR)/common/ih264_deblk_edge_filters.o \
+	$(AVCDIR)/common/ih264_deblk_tables.o $(AVCDIR)/common/ih264_disp_mgr.o \
+	$(AVCDIR)/common/ih264_dpb_mgr.o \
+	$(AVCDIR)/common/ih264_ihadamard_scaling.o \
+	$(AVCDIR)/common/ih264_inter_pred_filters.o \
+	$(AVCDIR)/common/ih264_iquant_itrans_recon.o \
+	$(AVCDIR)/common/ih264_list.o \
+	$(AVCDIR)/common/ih264_luma_intra_pred_filters.o \
+	$(AVCDIR)/common/ih264_mem_fns.o $(AVCDIR)/common/ih264_padding.o \
+	$(AVCDIR)/common/ih264_resi_trans_quant.o \
+	$(AVCDIR)/common/ih264_trans_data.o \
+	$(AVCDIR)/common/ih264_weighted_pred.o $(AVCDIR)/common/ithread.o \
+	$(AVCDIR)/decoder/ff_function_selector.o $(AVCDIR)/decoder/ih264d_api.o \
+	$(AVCDIR)/decoder/ih264d_bitstrm.o $(AVCDIR)/decoder/ih264d_cabac.o \
+	$(AVCDIR)/decoder/ih264d_cabac_init_tables.o \
+	$(AVCDIR)/decoder/ih264d_compute_bs.o \
+	$(AVCDIR)/decoder/ih264d_deblocking.o $(AVCDIR)/decoder/ih264d_dpb_mgr.o \
+	$(AVCDIR)/decoder/ih264d_format_conv.o \
+	$(AVCDIR)/decoder/ih264d_function_selector_generic.o \
+	$(AVCDIR)/decoder/ih264d_inter_pred.o \
+	$(AVCDIR)/decoder/ih264d_mb_utils.o $(AVCDIR)/decoder/ih264d_mvpred.o \
+	$(AVCDIR)/decoder/ih264d_nal.o $(AVCDIR)/decoder/ih264d_parse_bslice.o \
+	$(AVCDIR)/decoder/ih264d_parse_cabac.o \
+	$(AVCDIR)/decoder/ih264d_parse_cavlc.o \
+	$(AVCDIR)/decoder/ih264d_parse_headers.o \
+	$(AVCDIR)/decoder/ih264d_parse_islice.o \
+	$(AVCDIR)/decoder/ih264d_parse_mb_header.o \
+	$(AVCDIR)/decoder/ih264d_parse_pslice.o \
+	$(AVCDIR)/decoder/ih264d_parse_slice.o \
+	$(AVCDIR)/decoder/ih264d_process_bslice.o \
+	$(AVCDIR)/decoder/ih264d_process_intra_mb.o \
+	$(AVCDIR)/decoder/ih264d_process_pslice.o \
+	$(AVCDIR)/decoder/ih264d_quant_scaling.o $(AVCDIR)/decoder/ih264d_sei.o \
+	$(AVCDIR)/decoder/ih264d_tables.o \
+	$(AVCDIR)/decoder/ih264d_thread_compute_bs.o \
+	$(AVCDIR)/decoder/ih264d_thread_parse_decode.o \
+	$(AVCDIR)/decoder/ih264d_utils.o $(AVCDIR)/decoder/ih264d_vui.o
+
+h264video.codec: h264video_codec_extheader.o h264video_codec.o $(AVC_OBJS)
+	$(LD) h264video_codec_extheader.o h264video_codec.o $(AVC_OBJS) LIB sc:lib/sc.lib LIB sc:lib/scm.lib SC SD ND TO $@
+
+h264video_codec.o: h264video_codec.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+# ---- Wasm builds (smake wasm) ---------------------------------------
+#
+# Alternative builds of the same plugins, written to wasm/: same file
+# names, same fourccs, but the decoder core runs as a WARP Wasm kernel
+# through warp.library V50 (on the host PC under WinUAE / FS-UAE). Install
+# either the native or the wasm/ build of a plugin, not both; a wasm/
+# plugin does not open without warp.library. See Docs/WASM_BUILDS.md.
+#
+# The kernels (Source/wasm/*.wasm) are built on Linux with
+# Source/tools/build-wasm-on-linux.sh; vasm incbins them into a code
+# hunk (ff_*_wasm.s), which must stay last on the link line. ff_warp.o
+# is the shared warp.library glue.
+WASM_PLUGINS = wasm/h264video.codec
+WASM_PLUGINS = $(WASM_PLUGINS) wasm/planar.sink
+WASM_PLUGINS = $(WASM_PLUGINS) wasm/rtg.sink
+WASM_PLUGINS = $(WASM_PLUGINS) wasm/mpegvideo.codec
+WASM_PLUGINS = $(WASM_PLUGINS) wasm/mpegaudio.codec
+
+wasm: $(WASM_PLUGINS)
+
+ff_warp.o: ff_warp.c ff_warp.h $(FF_HDRS)
+	$(CC) $(CFLAGS) CPU=68020 CODE=FAR OBJECTNAME $@ ff_warp.c
+
+# wasm/h264video.codec: h264video_codec.o unchanged, with
+# ff_avcdec_warp.o (the ffavc_* API over warp.library) in place of
+# ff_avcdec.o and the libavc objects, which are inside avc.wasm.
+wasm/h264video.codec: h264video_codec_extheader.o h264video_codec.o $(AVCDIR)/common/ff_avcdec_warp.o ff_warp.o ff_avc_wasm.o
+	-makedir wasm >NIL:
+	$(LD) h264video_codec_extheader.o h264video_codec.o $(AVCDIR)/common/ff_avcdec_warp.o ff_warp.o ff_avc_wasm.o LIB sc:lib/sc.lib SC SD ND TO $@
+
+$(AVCDIR)/common/ff_avcdec_warp.o: $(AVCDIR)/common/ff_avcdec_warp.c $(AVCDIR)/common/ff_avc_kabi.h ff_warp.h $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+ff_avc_wasm.o: ff_avc_wasm.s /wasm/avc.wasm
+	vasmm68k_mot -Fhunk -quiet -I/wasm -o ff_avc_wasm.o ff_avc_wasm.s
+
+# wasm/planar.sink: planar_sink.o unchanged, with vsink_render_warp.o (the
+# pixel work as one Wasm kernel pass: convert, fit, C2P) in place of
+# vsink_render.o. The kernel is vsink.wasm.
+wasm/planar.sink: planar_sink_extheader.o planar_sink.o vsink_render_warp.o ff_warp.o ff_vsink_wasm.o
+	-makedir wasm >NIL:
+	$(LD) planar_sink_extheader.o planar_sink.o vsink_render_warp.o ff_warp.o ff_vsink_wasm.o LIB sc:lib/sc.lib SC SD ND TO $@
+
+vsink_render_warp.o: vsink_render_warp.c vsink_priv.h vsink_render.h vsink_kabi.h ff_warp.h $(FF_HDRS)
+	$(CC) $(CFLAGS) CPU=68020 OBJECTNAME $@ vsink_render_warp.c
+
+ff_vsink_wasm.o: ff_vsink_wasm.s /wasm/vsink.wasm
+	vasmm68k_mot -Fhunk -quiet -I/wasm -o ff_vsink_wasm.o ff_vsink_wasm.s
+
+# wasm/rtg.sink: rtg_sink.o unchanged, with rtg_render_warp.o in place of
+# rtg_render.o + rtg_conv.o. The kernel is rtg.wasm (rtg_conv.c for wasm32).
+wasm/rtg.sink: rtg_sink_extheader.o rtg_sink.o rtg_render_warp.o ff_warp.o ff_rtg_wasm.o
+	-makedir wasm >NIL:
+	$(LD) rtg_sink_extheader.o rtg_sink.o rtg_render_warp.o ff_warp.o ff_rtg_wasm.o LIB sc:lib/sc.lib SC SD ND TO $@
+
+rtg_render_warp.o: rtg_render_warp.c rtg_priv.h rtg_render.h rtg_kabi.h ff_warp.h $(FF_HDRS)
+	$(CC) $(CFLAGS) CPU=68020 OBJECTNAME $@ rtg_render_warp.c
+
+ff_rtg_wasm.o: ff_rtg_wasm.s /wasm/rtg.wasm
+	vasmm68k_mot -Fhunk -quiet -I/wasm -o ff_rtg_wasm.o ff_rtg_wasm.s
+
+# wasm/mpegvideo.codec: mpegvideo_codec.o unchanged, with mpegvideo_warp.o
+# (the MpvDecoder* API over warp.library) in place of mpegvideo_adapter.o
+# and the MSSG objects, which are inside mpv.wasm.
+wasm/mpegvideo.codec: mpegvideo_codec_extheader.o mpegvideo_codec.o mpegvideo_warp.o ff_warp.o ff_mpv_wasm.o
+	-makedir wasm >NIL:
+	$(LD) mpegvideo_codec_extheader.o mpegvideo_codec.o mpegvideo_warp.o ff_warp.o ff_mpv_wasm.o LIB sc:lib/sc.lib SC SD ND TO $@
+
+mpegvideo_warp.o: mpegvideo_warp.c mpegvideo_dec.h mpegvideo_kabi.h ff_warp.h $(FF_HDRS)
+	$(CC) $(CFLAGS) CPU=68020 OBJECTNAME $@ mpegvideo_warp.c
+
+ff_mpv_wasm.o: ff_mpv_wasm.s /wasm/mpv.wasm
+	vasmm68k_mot -Fhunk -quiet -I/wasm -o ff_mpv_wasm.o ff_mpv_wasm.s
+
+# wasm/mpegaudio.codec: mpegaudio_codec.o unchanged, with ff_mpadec_warp.o
+# (minimp3 as a Wasm kernel, mpa.wasm) in place of ff_mpadec.o
+# (mpega.library, which is closed 68k code). No mpega.library needed.
+wasm/mpegaudio.codec: mpegaudio_codec_extheader.o mpegaudio_codec.o ff_mpadec_warp.o ff_warp.o ff_mpa_wasm.o
+	-makedir wasm >NIL:
+	$(LD) mpegaudio_codec_extheader.o mpegaudio_codec.o ff_mpadec_warp.o ff_warp.o ff_mpa_wasm.o LIB sc:lib/sc.lib SC SD ND TO $@
+
+ff_mpadec_warp.o: ff_mpadec_warp.c ff_mpadec.h ff_mpa_kabi.h ff_warp.h $(FF_HDRS)
+	$(CC) $(CFLAGS) CPU=68020 OBJECTNAME $@ ff_mpadec_warp.c
+
+ff_mpa_wasm.o: ff_mpa_wasm.s /wasm/mpa.wasm
+	vasmm68k_mot -Fhunk -quiet -I/wasm -o ff_mpa_wasm.o ff_mpa_wasm.s
+
+install-wasm: $(WASM_PLUGINS)
+	Copy $(WASM_PLUGINS) TO //SYS/Libs/FastForward/Plugins/
+
+$(AVCDIR)/common/ff_avc_libc.o: $(AVCDIR)/common/ff_avc_libc.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ff_avcdec.o: $(AVCDIR)/common/ff_avcdec.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ih264_buf_mgr.o: $(AVCDIR)/common/ih264_buf_mgr.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ih264_cabac_tables.o: $(AVCDIR)/common/ih264_cabac_tables.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ih264_cavlc_tables.o: $(AVCDIR)/common/ih264_cavlc_tables.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ih264_chroma_intra_pred_filters.o: $(AVCDIR)/common/ih264_chroma_intra_pred_filters.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ih264_common_tables.o: $(AVCDIR)/common/ih264_common_tables.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ih264_deblk_edge_filters.o: $(AVCDIR)/common/ih264_deblk_edge_filters.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ih264_deblk_tables.o: $(AVCDIR)/common/ih264_deblk_tables.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ih264_disp_mgr.o: $(AVCDIR)/common/ih264_disp_mgr.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ih264_dpb_mgr.o: $(AVCDIR)/common/ih264_dpb_mgr.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ih264_ihadamard_scaling.o: $(AVCDIR)/common/ih264_ihadamard_scaling.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ih264_inter_pred_filters.o: $(AVCDIR)/common/ih264_inter_pred_filters.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ih264_iquant_itrans_recon.o: $(AVCDIR)/common/ih264_iquant_itrans_recon.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ih264_list.o: $(AVCDIR)/common/ih264_list.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ih264_luma_intra_pred_filters.o: $(AVCDIR)/common/ih264_luma_intra_pred_filters.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ih264_mem_fns.o: $(AVCDIR)/common/ih264_mem_fns.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ih264_padding.o: $(AVCDIR)/common/ih264_padding.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ih264_resi_trans_quant.o: $(AVCDIR)/common/ih264_resi_trans_quant.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ih264_trans_data.o: $(AVCDIR)/common/ih264_trans_data.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ih264_weighted_pred.o: $(AVCDIR)/common/ih264_weighted_pred.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/common/ithread.o: $(AVCDIR)/common/ithread.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ff_function_selector.o: $(AVCDIR)/decoder/ff_function_selector.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_api.o: $(AVCDIR)/decoder/ih264d_api.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_bitstrm.o: $(AVCDIR)/decoder/ih264d_bitstrm.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_cabac.o: $(AVCDIR)/decoder/ih264d_cabac.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_cabac_init_tables.o: $(AVCDIR)/decoder/ih264d_cabac_init_tables.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_compute_bs.o: $(AVCDIR)/decoder/ih264d_compute_bs.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_deblocking.o: $(AVCDIR)/decoder/ih264d_deblocking.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_dpb_mgr.o: $(AVCDIR)/decoder/ih264d_dpb_mgr.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_format_conv.o: $(AVCDIR)/decoder/ih264d_format_conv.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_function_selector_generic.o: $(AVCDIR)/decoder/ih264d_function_selector_generic.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_inter_pred.o: $(AVCDIR)/decoder/ih264d_inter_pred.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_mb_utils.o: $(AVCDIR)/decoder/ih264d_mb_utils.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_mvpred.o: $(AVCDIR)/decoder/ih264d_mvpred.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_nal.o: $(AVCDIR)/decoder/ih264d_nal.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_parse_bslice.o: $(AVCDIR)/decoder/ih264d_parse_bslice.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_parse_cabac.o: $(AVCDIR)/decoder/ih264d_parse_cabac.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_parse_cavlc.o: $(AVCDIR)/decoder/ih264d_parse_cavlc.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_parse_headers.o: $(AVCDIR)/decoder/ih264d_parse_headers.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_parse_islice.o: $(AVCDIR)/decoder/ih264d_parse_islice.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_parse_mb_header.o: $(AVCDIR)/decoder/ih264d_parse_mb_header.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_parse_pslice.o: $(AVCDIR)/decoder/ih264d_parse_pslice.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_parse_slice.o: $(AVCDIR)/decoder/ih264d_parse_slice.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_process_bslice.o: $(AVCDIR)/decoder/ih264d_process_bslice.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_process_intra_mb.o: $(AVCDIR)/decoder/ih264d_process_intra_mb.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_process_pslice.o: $(AVCDIR)/decoder/ih264d_process_pslice.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_quant_scaling.o: $(AVCDIR)/decoder/ih264d_quant_scaling.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_sei.o: $(AVCDIR)/decoder/ih264d_sei.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_tables.o: $(AVCDIR)/decoder/ih264d_tables.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_thread_compute_bs.o: $(AVCDIR)/decoder/ih264d_thread_compute_bs.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_thread_parse_decode.o: $(AVCDIR)/decoder/ih264d_thread_parse_decode.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_utils.o: $(AVCDIR)/decoder/ih264d_utils.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+$(AVCDIR)/decoder/ih264d_vui.o: $(AVCDIR)/decoder/ih264d_vui.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(AVCFLAGS) OBJECTNAME $@ $<
+
+# Per-source rules for plugin sources that pull in vendored headers.
+# We add the matching 3rdparty directory as a second INCLUDEDIR so
+# the source can write '#include "ogg.h"' / '"opus.h"' / etc. without
+# any '..' path components (which SAS/C does not accept).
+ogg_demux.o: ogg_demux.c ff_tags.h $(FF_HDRS)
+	$(CC) $(CFLAGS) INCLUDEDIR $(TREMORDIR) OBJECTNAME $@ $<
+
+vorbis_codec.o: vorbis_codec.c $(FF_HDRS)
+	$(CC) $(CFLAGS) INCLUDEDIR $(TREMORDIR) OBJECTNAME $@ $<
+
+# Same flags as the libopus objects: long identifiers and config.h.
+opus_codec.o: opus_codec.c $(FF_HDRS)
+	$(CC) $(CFLAGS) $(OPUSFLAGS) OBJECTNAME $@ $<
+
+mpegvideo_codec.o: mpegvideo_codec.c mpegvideo_dec.h $(FF_HDRS)
+	$(CC) $(CFLAGS) $(MPVCPU) INCLUDEDIR $(MPEGDECDIR) OBJECTNAME $@ mpegvideo_codec.c
+
+mpegvideo_adapter.o: mpegvideo_adapter.c mpegvideo_dec.h $(FF_HDRS)
+	$(CC) $(CFLAGS) $(MPVCPU) INCLUDEDIR $(MPEGDECDIR) OBJECTNAME $@ mpegvideo_adapter.c
+
+# RAPlay's hand-written 14_4/28_8 coefficient tables store negative
+# values as hex literals (e.g. 0xfdf2) in signed short arrays. On 68k
+# these truncate to the intended two's-complement value, but SAS/C warns
+# (62: constant out of range). IGNORE=62 silences only that benign noise.
+ra144_codec.o: ra144_codec.c $(FF_HDRS)
+	$(CC) $(CFLAGS) IGNORE=62 INCLUDEDIR $(RAPLAYDIR) OBJECTNAME $@ $<
+
+ra288_codec.o: ra288_codec.c $(FF_HDRS)
+	$(CC) $(CFLAGS) IGNORE=62 INCLUDEDIR $(RAPLAYDIR) OBJECTNAME $@ $<
+
+# msadpcm.codec wraps the CyberAVI-derived Microsoft ADPCM decoder core.
+# The wrapper's 32-bit multiplies (and the decoder core's) are routed to
+# utility.library by UTILLIB, so the plugin owns a refcounted UtilityBase;
+# no extra link libraries are needed.
+msadpcm_codec.o: msadpcm_codec.c $(FF_HDRS)
+	$(CC) $(CFLAGS) INCLUDEDIR $(CYBERAVIDIR) OBJECTNAME $@ $<
+
+dviadpcm_codec.o: dviadpcm_codec.c $(FF_HDRS)
+	$(CC) $(CFLAGS) INCLUDEDIR $(CYBERAVIDIR) OBJECTNAME $@ $<
+
+mace_codec.o: mace_codec.c $(FF_HDRS)
+	$(CC) $(CFLAGS) IGNORE=62 INCLUDEDIR $(CYBERAVIDIR) OBJECTNAME $@ $<
+
+rpza_codec.o: rpza_codec.c $(FF_HDRS)
+	$(CC) $(CFLAGS) INCLUDEDIR $(CYBERAVIDIR) OBJECTNAME $@ $<
+
+smc_codec.o: smc_codec.c $(FF_HDRS)
+	$(CC) $(CFLAGS) INCLUDEDIR $(CYBERAVIDIR) OBJECTNAME $@ $<
+
+qtrle_codec.o: qtrle_codec.c $(FF_HDRS)
+	$(CC) $(CFLAGS) INCLUDEDIR $(CYBERAVIDIR) OBJECTNAME $@ $<
+
+http_live_source.o: http_live_source.c $(FF_HDRS)
+	$(CC) $(CFLAGS) INCLUDEDIR $(AMIHTTPDIR) OBJECTNAME $@ $<
+
+cyberavi/qt_color.o: cyberavi/qt_color.c $(FF_HDRS)
+	$(CC) $(CFLAGS) INCLUDEDIR $(CYBERAVIDIR) OBJECTNAME $@ $<
+
+cyberavi/rpza_dec.o: cyberavi/rpza_dec.c $(FF_HDRS)
+	$(CC) $(CFLAGS) INCLUDEDIR $(CYBERAVIDIR) OBJECTNAME $@ $<
+
+cyberavi/smc_dec.o: cyberavi/smc_dec.c $(FF_HDRS)
+	$(CC) $(CFLAGS) INCLUDEDIR $(CYBERAVIDIR) OBJECTNAME $@ $<
+
+cyberavi/qtrle_dec.o: cyberavi/qtrle_dec.c $(FF_HDRS)
+	$(CC) $(CFLAGS) INCLUDEDIR $(CYBERAVIDIR) OBJECTNAME $@ $<
+
+# 3rdparty pattern rules: each vendor dir lives on its own search
+# path so internal '#include "foo.h"' / '"private/foo.h"' style
+# directives resolve to siblings inside the same directory.
+/3rdparty/tremor/%.o: /3rdparty/tremor/%.c $(FF_HDRS)
+	$(CC) $(CFLAGS) INCLUDEDIR $(TREMORDIR) OBJECTNAME $@ $<
+
+mpegdec/%.o: mpegdec/%.c $(FF_HDRS)
+	$(CC) $(CFLAGS) INCLUDEDIR $(MPEGDECDIR) OBJECTNAME $@ $<
+
+cyberavi/%.o: cyberavi/%.c $(FF_HDRS)
+	$(CC) $(CFLAGS) INCLUDEDIR $(CYBERAVIDIR) OBJECTNAME $@ $<
+
+cyberavi/mace_dec.o: cyberavi/mace_dec.c $(FF_HDRS)
+	$(CC) $(CFLAGS) IGNORE=62 INCLUDEDIR $(CYBERAVIDIR) OBJECTNAME $@ $<
+
+/3rdparty/libFLAC/%.o: /3rdparty/libFLAC/%.c $(FF_HDRS)
+	$(CC) $(CFLAGS) INCLUDEDIR $(LIBFLACDIR) OBJECTNAME $@ $<
+
+null.sink: null_sink_extheader.o null_sink.o
+	$(LD) null_sink_extheader.o null_sink.o SC SD ND TO $@
+
+scope.visual: scope_visual_extheader.o scope_visual.o
+	$(LD) scope_visual_extheader.o scope_visual.o SC SD ND TO $@
+
+# ff_scope_draw.h: the scope drawing shared by both visuals.
+scope_visual.o: scope_visual.c ff_scope_draw.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ scope_visual.c
+
+# albumart.visual draws the file's embedded cover art (FFMT_Picture,
+# decoded with the installed picture datatypes) beside the scope, and
+# is the plain scope when there is no art.
+albumart.visual: albumart_visual_extheader.o albumart_visual.o
+	$(LD) albumart_visual_extheader.o albumart_visual.o SC SD ND TO $@
+
+albumart_visual.o: albumart_visual.c ff_scope_draw.h $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ albumart_visual.c
+
+volume.filter: volume_filter_extheader.o volume_filter.o
+	$(LD) volume_filter_extheader.o volume_filter.o SC SD ND TO $@
+
+# fade.filter applies a linear fade-in / fade-out envelope to PCM. It
+# is the streaming generalisation of Peter C. Capasso's fade_cdda CDDA
+# crossfade (Aminet mus/edit): the per-sample x/len weight becomes an
+# overflow-safe 16.16 ramp, so no float / sc.lib startup is dragged into
+# the DATA=FARONLY LoadSeg module. The 32-bit ramp math is routed to
+# utility.library by UTILLIB, so the plugin owns a refcounted UtilityBase.
+fade.filter: fade_filter_extheader.o fade_filter.o
+	$(LD) fade_filter_extheader.o fade_filter.o SC SD ND TO $@
+
+%.o: %.c $(FF_HDRS)
+	$(CC) $(CFLAGS) OBJECTNAME $@ $<
+
+install:
+	Copy $(PLUGINS) TO //SYS/Libs/FastForward/Plugins/
+
+clean:
+	delete force quiet #?.o
+	delete force quiet /3rdparty/libavc/common/#?.o /3rdparty/libavc/decoder/#?.o
+	delete force quiet /3rdparty/libopus/#?.o
+	delete force quiet $(PLUGINS)
+	delete force quiet $(OPTIONAL_PLUGINS)
+	delete force quiet $(WASM_PLUGINS)

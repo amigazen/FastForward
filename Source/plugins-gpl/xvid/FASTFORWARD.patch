@@ -1,0 +1,2021 @@
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/bitstream/bitstream.c xvid/bitstream/bitstream.c
+--- xvid/bitstream/bitstream.c	2026-12-22 18:52:03
++++ xvid/bitstream/bitstream.c	2026-12-20 11:04:08
+@@ -27,10 +27,10 @@
+ #include <string.h>
+ #include <stdio.h>
+ 
+-#include "bitstream.h"
+-#include "zigzag.h"
+-#include "../quant/quant_matrix.h"
+-#include "mbcoding.h"
++#include "bitstream/bitstream.h"
++#include "bitstream/zigzag.h"
++#include "quant/quant_matrix.h"
++#include "bitstream/mbcoding.h"
+ 
+ 
+ static const uint8_t log2_tab_16[16] =  { 0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4 };
+@@ -383,6 +383,63 @@
+ #define VIDOBJ_START_CODE_MASK		0x0000001f
+ #define VIDOBJLAY_START_CODE_MASK	0x0000000f
+ 
++/*
++ * FastForward: sscanf() replacements for the user-data strings (plugins
++ * have no C runtime). ff_scan_int parses an optionally signed decimal
++ * like %d and returns the characters consumed (0 = no number).
++ * ff_scan_divx matches "DivX%dBuild%d%c", then "DivX%db%d%c", and
++ * returns the number of conversions as sscanf would.
++ */
++static int
++ff_scan_int(const char *s, int *out)
++{
++	const char *p = s;
++	int neg = 0;
++	int v = 0;
++
++	if (*p == '-' || *p == '+') {
++		neg = (*p == '-');
++		p++;
++	}
++	if (*p < '0' || *p > '9')
++		return 0;
++	while (*p >= '0' && *p <= '9') {
++		v = v * 10 + (*p - '0');
++		p++;
++	}
++	*out = neg ? -v : v;
++	return (int)(p - s);
++}
++
++static int
++ff_scan_divx(const char *s, int *version, int *build, char *packed)
++{
++	const char *p;
++	int n;
++
++	if (strncmp(s, "DivX", 4) != 0)
++		return 0;
++	p = s + 4;
++	n = ff_scan_int(p, version);
++	if (n == 0)
++		return 0;
++	p += n;
++	if (strncmp(p, "Build", 5) == 0)
++		p += 5;
++	else if (*p == 'b')
++		p += 1;
++	else
++		return 1;
++	n = ff_scan_int(p, build);
++	if (n == 0)
++		return 1;
++	p += n;
++	if (*p == 0)
++		return 2;
++	*packed = *p;
++	return 3;
++}
++
+ int
+ BitstreamReadHeaders(Bitstream * bs,
+ 					 DECODER * dec,
+@@ -1003,19 +1060,17 @@
+ 			/* read xvid bitstream version */
+ 			if(strncmp(tmp, "XviD", 4) == 0) {
+ 				if (tmp[strlen(tmp)-1] == 'C') {				
+-					sscanf(tmp, "XviD%dC", &dec->bs_version);
++					ff_scan_int(tmp + 4, &dec->bs_version);
+ 					dec->cartoon_mode = 1;
+ 				}
+ 				else
+-					sscanf(tmp, "XviD%d", &dec->bs_version);
++					ff_scan_int(tmp + 4, &dec->bs_version);
+ 
+ 				DPRINTF(XVID_DEBUG_HEADER, "xvid bitstream version=%i\n", dec->bs_version);
+ 			}
+ 
+ 		    /* divx detection */
+-			i = sscanf(tmp, "DivX%dBuild%d%c", &version, &build, &packed);
+-			if (i < 2)
+-				i = sscanf(tmp, "DivX%db%d%c", &version, &build, &packed);
++			i = ff_scan_divx(tmp, &version, &build, &packed);
+ 
+ 			if (i >= 2)
+ 			{
+@@ -1253,6 +1308,7 @@
+ 	}
+ 
+ 	/* xvid id */
++#ifndef FF_XVID_GLUE /* encoder only; no sprintf in plugins */
+ 	{
+ 		const char xvid_user_format[] = "XviD%04d%c";
+ 		char xvid_user_data[100];
+@@ -1262,6 +1318,7 @@
+ 				(frame->vop_flags & XVID_VOP_CARTOON)?'C':'\0');
+ 		BitstreamWriteUserData(bs, xvid_user_data, strlen(xvid_user_data));
+ 	}
++#endif
+ }
+ 
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/bitstream/bitstream.h xvid/bitstream/bitstream.h
+--- xvid/bitstream/bitstream.h	2026-12-22 18:52:03
++++ xvid/bitstream/bitstream.h	2026-12-20 11:04:08
+@@ -26,9 +26,9 @@
+ #ifndef _BITSTREAM_H_
+ #define _BITSTREAM_H_
+ 
+-#include "../portab.h"
+-#include "../decoder.h"
+-#include "../encoder.h"
++#include "portab.h"
++#include "decoder.h"
++#include "encoder.h"
+ 
+ 
+ /*****************************************************************************
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/bitstream/cbp.c xvid/bitstream/cbp.c
+--- xvid/bitstream/cbp.c	2026-12-22 18:52:03
++++ xvid/bitstream/cbp.c	2026-12-20 11:04:08
+@@ -24,8 +24,8 @@
+  *
+  ****************************************************************************/
+ 
+-#include "../portab.h"
+-#include "cbp.h"
++#include "portab.h"
++#include "bitstream/cbp.h"
+ 
+ cbpFuncPtr calc_cbp;
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/bitstream/cbp.h xvid/bitstream/cbp.h
+--- xvid/bitstream/cbp.h	2026-12-22 18:52:03
++++ xvid/bitstream/cbp.h	2026-12-20 11:04:08
+@@ -27,7 +27,7 @@
+ #ifndef _ENCODER_CBP_H_
+ #define _ENCODER_CBP_H_
+ 
+-#include "../portab.h"
++#include "portab.h"
+ 
+ typedef uint32_t(cbpFunc) (const int16_t * codes);
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/bitstream/mbcoding.c xvid/bitstream/mbcoding.c
+--- xvid/bitstream/mbcoding.c	2026-12-22 18:52:03
++++ xvid/bitstream/mbcoding.c	2026-12-20 18:19:50
+@@ -27,18 +27,18 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
+-#include "../portab.h"
+-#include "../global.h"
+-#include "bitstream.h"
+-#include "zigzag.h"
+-#include "vlc_codes.h"
+-#include "mbcoding.h"
++#include "portab.h"
++#include "global.h"
++#include "bitstream/bitstream.h"
++#include "bitstream/zigzag.h"
++#include "bitstream/vlc_codes.h"
++#include "bitstream/mbcoding.h"
+ 
+-#include "../utils/mbfunctions.h"
++#include "utils/mbfunctions.h"
+ 
+ #ifdef _DEBUG
+-# include "../motion/estimation.h"
+-# include "../motion/motion_inlines.h"
++# include "motion/estimation.h"
++# include "motion/motion_inlines.h"
+ # include <assert.h>
+ #endif
+ 
+@@ -899,6 +899,12 @@
+ 		return TMNMVtab1[index].code;
+ 	}
+ 
++	/* FastForward: codes below 4 are invalid; index - 4 underflowed and
++	   read before TMNMVtab2 (a wild read on corrupt streams). */
++	if (index < 4) {
++		BitstreamSkip(bs, 12);
++		return 0;
++	}
+ 	index -= 4;
+ 
+ 	BitstreamSkip(bs, TMNMVtab2[index].len);
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/bitstream/mbcoding.h xvid/bitstream/mbcoding.h
+--- xvid/bitstream/mbcoding.h	2026-12-22 18:52:03
++++ xvid/bitstream/mbcoding.h	2026-12-20 11:04:08
+@@ -26,10 +26,10 @@
+ #ifndef _MB_CODING_H_
+ #define _MB_CODING_H_
+ 
+-#include "../portab.h"
+-#include "../global.h"
+-#include "vlc_codes.h"
+-#include "bitstream.h"
++#include "portab.h"
++#include "global.h"
++#include "bitstream/vlc_codes.h"
++#include "bitstream/bitstream.h"
+ 
+ void init_vlc_tables(void);
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/bitstream/vlc_codes.h xvid/bitstream/vlc_codes.h
+--- xvid/bitstream/vlc_codes.h	2026-12-22 18:52:03
++++ xvid/bitstream/vlc_codes.h	2026-12-20 11:04:08
+@@ -25,7 +25,7 @@
+ #ifndef _VLC_CODES_H_
+ #define _VLC_CODES_H_
+ 
+-#include "../portab.h"
++#include "portab.h"
+ 
+ #define VLC_ERROR	(-1)
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/dct/fdct.c xvid/dct/fdct.c
+--- xvid/dct/fdct.c	2026-12-22 18:52:03
++++ xvid/dct/fdct.c	2026-12-20 11:04:08
+@@ -105,7 +105,7 @@
+  * rounded result half the time...
+  */
+ 
+-#include "fdct.h"
++#include "dct/fdct.h"
+ 
+ #define USE_ACCURATE_ROUNDING
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/dct/idct.c xvid/dct/idct.c
+--- xvid/dct/idct.c	2026-12-22 18:52:03
++++ xvid/dct/idct.c	2026-12-20 11:04:08
+@@ -76,7 +76,7 @@
+ /* this code assumes >> to be a two's-complement arithmetic */
+ /* right shift: (-2)>>1 == -1 , (-3)>>1 == -2               */
+ 
+-#include "idct.h"
++#include "dct/idct.h"
+ 
+ #define W1 2841					/* 2048*sqrt(2)*cos(1*pi/16) */
+ #define W2 2676					/* 2048*sqrt(2)*cos(2*pi/16) */
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/dct/simple_idct.c xvid/dct/simple_idct.c
+--- xvid/dct/simple_idct.c	2026-12-22 18:52:03
++++ xvid/dct/simple_idct.c	2026-12-20 11:04:08
+@@ -31,8 +31,8 @@
+   written by Aaron Holtzman <aholtzma@ess.engr.uvic.ca>)
+  */
+ 
+-#include "../portab.h"
+-#include "idct.h"
++#include "portab.h"
++#include "dct/idct.h"
+ 
+ #if 0
+ #define W1 2841 /* 2048*sqrt (2)*cos (1*pi/16) */
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/decoder.c xvid/decoder.c
+--- xvid/decoder.c	2026-12-22 18:52:03
++++ xvid/decoder.c	2026-12-20 18:18:05
+@@ -63,7 +63,7 @@
+ 
+ #define DIV2ROUND(n)  (((n)>>1)|((n)&1))
+ #define DIV2(n)       ((n)>>1)
+-#define DIVUVMOV(n) (((n) >> 1) + roundtab_79[(n) & 0x3]) //
++#define DIVUVMOV(n) (((n) >> 1) + roundtab_79[(n) & 0x3]) /* */
+ 
+ static int
+ decoder_resize(DECODER * dec)
+@@ -1724,6 +1724,15 @@
+       image_printf(&dec->cur, dec->edged_width, dec->height, 16, 16,
+             "broken b-frame, tpp=%i tbp=%i", dec->time_pp, dec->time_bp);
+       if (stats) stats->type = XVID_TYPE_NOTHING;
++    } else if ((frame->general & XVID_FF_SKIPB)) {
++      /* FastForward: caller is behind; B-VOPs are never referenced, so
++         skip the macroblock data up to the next start code. */
++      BitstreamByteAlign(&bs);
++      while (BitstreamPos(&bs) < (uint32_t)frame->length * 8 &&
++             BitstreamShowBits(&bs, 24) != 1) {
++        BitstreamSkip(&bs, 8);
++      }
++      if (stats) stats->type = XVID_FF_TYPE_SKIPPED;
+     } else {
+       decoder_bframe(dec, &bs, quant, fcode_forward, fcode_backward);
+       decoder_output(dec, &dec->cur, dec->mbs, frame, stats, coding_type, quant);
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/ff_xvid_fast.c xvid/ff_xvid_fast.c
+--- xvid/ff_xvid_fast.c	1970-01-01 01:00:00
++++ xvid/ff_xvid_fast.c	2026-12-20 12:55:27
+@@ -0,0 +1,466 @@
++/*
++ * ff_xvid_fast.c - FastForward replacements for xvidcore's hottest
++ * generic-C block helpers (FastForward code, not part of xvidcore).
++ *
++ * Host profiling of the decoder (P6040064a.mp4) put transfer8x8_copy,
++ * transfer_16to8add, transfer_16to8copy and the half-pel interpolators
++ * near the top. The xvidcore C versions work a byte at a time with a
++ * multiply per row (j * stride) and branchy clamps. These versions:
++ *
++ *   - move 4 pixels per longword. The plugin requires a 68020 or
++ *     better, which allows unaligned longword access, so motion
++ *     compensated sources at odd addresses are fine.
++ *   - walk row pointers instead of multiplying.
++ *   - clamp through a lookup table.
++ *   - average 4 pixels per longword for the half-pel cases
++ *     (SIMD-within-a-register), bit-exact with the C reference.
++ *
++ * xvid.c installs them in place of the _c functions when FF_XVID_GLUE
++ * is defined (see FASTFORWARD_CHANGES.md).
++ */
++
++#include "portab.h"
++#include "ff_xvid_fast.h"
++
++#ifdef __SASC
++#define FF_LD32(p)      (*(const uint32_t *)(p))
++#define FF_ST32(p, v)   (*(uint32_t *)(p) = (v))
++#else
++/* Host builds: unaligned-safe and alias-safe. */
++#include <string.h>
++static uint32_t ff_ld32(const uint8_t *p)
++{
++    uint32_t v;
++    memcpy(&v, p, 4);
++    return v;
++}
++static void ff_st32(uint8_t *p, uint32_t v)
++{
++    memcpy(p, &v, 4);
++}
++#define FF_LD32(p)      ff_ld32((const uint8_t *)(p))
++#define FF_ST32(p, v)   ff_st32((uint8_t *)(p), (v))
++#endif
++
++/*
++ * Clamp table for IDCT output (clamped to [-256, 255] by idct_int32)
++ * plus a prediction in [0, 255]: indices [-512, 1023] cover both
++ * transfer_16to8copy and transfer_16to8add with room to spare.
++ */
++#define FF_CLIP_OFF 512
++static uint8_t ff_clip_tab[FF_CLIP_OFF + 1024];
++
++void
++ff_xvid_fast_init(void)
++{
++    int i;
++
++    for (i = -FF_CLIP_OFF; i < 1024; i++) {
++        ff_clip_tab[i + FF_CLIP_OFF] =
++            (uint8_t)((i < 0) ? 0 : ((i > 255) ? 255 : i));
++    }
++}
++
++void
++ff_transfer8x8_copy(uint8_t * const dst, const uint8_t * const src,
++    const uint32_t stride)
++{
++    uint8_t *d;
++    const uint8_t *s;
++    int j;
++
++    d = dst;
++    s = src;
++    for (j = 0; j < 8; j++) {
++        FF_ST32(d, FF_LD32(s));
++        FF_ST32(d + 4, FF_LD32(s + 4));
++        d += stride;
++        s += stride;
++    }
++}
++
++void
++ff_transfer_16to8copy(uint8_t * const dst, const int16_t * const src,
++    uint32_t stride)
++{
++    const uint8_t *c;
++    uint8_t *d;
++    const int16_t *s;
++    int j;
++
++    c = ff_clip_tab + FF_CLIP_OFF;
++    d = dst;
++    s = src;
++    for (j = 0; j < 8; j++) {
++        d[0] = c[s[0]];
++        d[1] = c[s[1]];
++        d[2] = c[s[2]];
++        d[3] = c[s[3]];
++        d[4] = c[s[4]];
++        d[5] = c[s[5]];
++        d[6] = c[s[6]];
++        d[7] = c[s[7]];
++        d += stride;
++        s += 8;
++    }
++}
++
++void
++ff_transfer_16to8add(uint8_t * const dst, const int16_t * const src,
++    uint32_t stride)
++{
++    const uint8_t *c;
++    uint8_t *d;
++    const int16_t *s;
++    int j;
++
++    c = ff_clip_tab + FF_CLIP_OFF;
++    d = dst;
++    s = src;
++    for (j = 0; j < 8; j++) {
++        d[0] = c[d[0] + s[0]];
++        d[1] = c[d[1] + s[1]];
++        d[2] = c[d[2] + s[2]];
++        d[3] = c[d[3] + s[3]];
++        d[4] = c[d[4] + s[4]];
++        d[5] = c[d[5] + s[5]];
++        d[6] = c[d[6] + s[6]];
++        d[7] = c[d[7] + s[7]];
++        d += stride;
++        s += 8;
++    }
++}
++
++/*
++ * Per-byte averages of two packed longwords:
++ *   up   = (a + b + 1) >> 1  (rounding == 0)
++ *   down = (a + b) >> 1      (rounding == 1)
++ */
++#define FF_AVG_UP(a, b)   (((a) | (b)) - ((((a) ^ (b)) & 0xFEFEFEFEUL) >> 1))
++#define FF_AVG_DN(a, b)   (((a) & (b)) + ((((a) ^ (b)) & 0xFEFEFEFEUL) >> 1))
++
++void
++ff_interpolate8x8_halfpel_h(uint8_t * const dst, const uint8_t * const src,
++    const uint32_t stride, const uint32_t rounding)
++{
++    uint8_t *d;
++    const uint8_t *s;
++    uint32_t a;
++    uint32_t b;
++    int j;
++
++    d = dst;
++    s = src;
++    if (rounding) {
++        for (j = 0; j < 8; j++) {
++            a = FF_LD32(s);
++            b = FF_LD32(s + 1);
++            FF_ST32(d, FF_AVG_DN(a, b));
++            a = FF_LD32(s + 4);
++            b = FF_LD32(s + 5);
++            FF_ST32(d + 4, FF_AVG_DN(a, b));
++            d += stride;
++            s += stride;
++        }
++    } else {
++        for (j = 0; j < 8; j++) {
++            a = FF_LD32(s);
++            b = FF_LD32(s + 1);
++            FF_ST32(d, FF_AVG_UP(a, b));
++            a = FF_LD32(s + 4);
++            b = FF_LD32(s + 5);
++            FF_ST32(d + 4, FF_AVG_UP(a, b));
++            d += stride;
++            s += stride;
++        }
++    }
++}
++
++void
++ff_interpolate8x8_halfpel_v(uint8_t * const dst, const uint8_t * const src,
++    const uint32_t stride, const uint32_t rounding)
++{
++    uint8_t *d;
++    const uint8_t *s;
++    uint32_t a0;
++    uint32_t a1;
++    uint32_t b0;
++    uint32_t b1;
++    int j;
++
++    d = dst;
++    s = src;
++    a0 = FF_LD32(s);
++    a1 = FF_LD32(s + 4);
++    if (rounding) {
++        for (j = 0; j < 8; j++) {
++            s += stride;
++            b0 = FF_LD32(s);
++            b1 = FF_LD32(s + 4);
++            FF_ST32(d, FF_AVG_DN(a0, b0));
++            FF_ST32(d + 4, FF_AVG_DN(a1, b1));
++            a0 = b0;
++            a1 = b1;
++            d += stride;
++        }
++    } else {
++        for (j = 0; j < 8; j++) {
++            s += stride;
++            b0 = FF_LD32(s);
++            b1 = FF_LD32(s + 4);
++            FF_ST32(d, FF_AVG_UP(a0, b0));
++            FF_ST32(d + 4, FF_AVG_UP(a1, b1));
++            a0 = b0;
++            a1 = b1;
++            d += stride;
++        }
++    }
++}
++
++void
++ff_interpolate8x8_halfpel_hv(uint8_t * const dst, const uint8_t * const src,
++    const uint32_t stride, const uint32_t rounding)
++{
++    uint8_t *d;
++    const uint8_t *s0;
++    const uint8_t *s1;
++    uint32_t r;
++    int j;
++    int i;
++    int h0;
++    int h1;
++    int n0;
++    int n1;
++
++    /*
++     * Sum each horizontal pair once and reuse it for the row below:
++     * 9 rows of pair sums instead of 16 per output row pair.
++     */
++    r = rounding ? 1U : 2U;
++    d = dst;
++    s0 = src;
++    for (j = 0; j < 8; j++) {
++        s1 = s0 + stride;
++        h0 = s0[0] + s1[0];
++        for (i = 0; i < 8; i++) {
++            n0 = s0[i + 1];
++            n1 = s1[i + 1];
++            h1 = n0 + n1;
++            d[i] = (uint8_t)((uint32_t)(h0 + h1 + r) >> 2);
++            h0 = h1;
++        }
++        d += stride;
++        s0 = s1;
++    }
++}
++
++/*
++ * Sparse-aware version of idct_int32() (dct/idct.c), bit-exact with
++ * it. Profiling showed most coded blocks are very sparse: in
++ * P6040064a.mp4, 81% have coefficients only in row 0, and in
++ * rtrace2.mov half are DC-only. The specialisations below compute the
++ * same arithmetic as idct_int32 with the known-zero inputs folded
++ * out:
++ *
++ *   DC only        every output = clip((DC*8 + 32) >> 6)
++ *   row 0 only     row transform of row 0, then each column is
++ *                  clip((r[i] + 32) >> 6) (the column shortcut)
++ *   rows 0-3 only  rows 4-7 skip the row pass, and the column pass
++ *                  drops the row 4-7 terms (X1 = X2 = X5 = X6 = 0)
++ *   otherwise      the full idct_int32 algorithm
++ */
++#define FF_W1 2841
++#define FF_W2 2676
++#define FF_W3 2408
++#define FF_W5 1609
++#define FF_W6 1108
++#define FF_W7 565
++
++static short
++ff_iclp(long v)
++{
++    return (short)((v < -256) ? -256 : ((v > 255) ? 255 : v));
++}
++
++static void
++ff_idct_row(short *blk)
++{
++    long X0, X1, X2, X3, X4, X5, X6, X7, X8;
++
++    if (!((X1 = (long)blk[4] << 11) | (X2 = blk[6]) | (X3 = blk[2]) |
++          (X4 = blk[1]) | (X5 = blk[7]) | (X6 = blk[5]) | (X7 = blk[3]))) {
++        blk[0] = blk[1] = blk[2] = blk[3] = blk[4] = blk[5] = blk[6] =
++            blk[7] = (short)(blk[0] << 3);
++        return;
++    }
++    X0 = ((long)blk[0] << 11) + 128;
++
++    X8 = FF_W7 * (X4 + X5);
++    X4 = X8 + (FF_W1 - FF_W7) * X4;
++    X5 = X8 - (FF_W1 + FF_W7) * X5;
++    X8 = FF_W3 * (X6 + X7);
++    X6 = X8 - (FF_W3 - FF_W5) * X6;
++    X7 = X8 - (FF_W3 + FF_W5) * X7;
++
++    X8 = X0 + X1;
++    X0 -= X1;
++    X1 = FF_W6 * (X3 + X2);
++    X2 = X1 - (FF_W2 + FF_W6) * X2;
++    X3 = X1 + (FF_W2 - FF_W6) * X3;
++    X1 = X4 + X6;
++    X4 -= X6;
++    X6 = X5 + X7;
++    X5 -= X7;
++
++    X7 = X8 + X3;
++    X8 -= X3;
++    X3 = X0 + X2;
++    X0 -= X2;
++    X2 = (181 * (X4 + X5) + 128) >> 8;
++    X4 = (181 * (X4 - X5) + 128) >> 8;
++
++    blk[0] = (short)((X7 + X1) >> 8);
++    blk[1] = (short)((X3 + X2) >> 8);
++    blk[2] = (short)((X0 + X4) >> 8);
++    blk[3] = (short)((X8 + X6) >> 8);
++    blk[4] = (short)((X8 - X6) >> 8);
++    blk[5] = (short)((X0 - X4) >> 8);
++    blk[6] = (short)((X3 - X2) >> 8);
++    blk[7] = (short)((X7 - X1) >> 8);
++}
++
++/* Column pass; half != 0 means rows 4-7 are known to be zero. */
++static void
++ff_idct_col(short *blk, int half)
++{
++    long X0, X1, X2, X3, X4, X5, X6, X7, X8;
++
++    if (half) {
++        X1 = 0;
++        X2 = 0;
++        X5 = 0;
++        X6 = 0;
++        X3 = blk[8 * 2];
++        X4 = blk[8 * 1];
++        X7 = blk[8 * 3];
++        if (!(X3 | X4 | X7)) {
++            short v = ff_iclp(((long)blk[0] + 32) >> 6);
++            blk[8 * 0] = blk[8 * 1] = blk[8 * 2] = blk[8 * 3] =
++                blk[8 * 4] = blk[8 * 5] = blk[8 * 6] = blk[8 * 7] = v;
++            return;
++        }
++        X0 = ((long)blk[0] << 8) + 8192;
++
++        X8 = FF_W7 * X4 + 4;
++        X4 = (X8 + (FF_W1 - FF_W7) * X4) >> 3;
++        X5 = X8 >> 3;
++        X8 = FF_W3 * X7 + 4;
++        X6 = X8 >> 3;
++        X7 = (X8 - (FF_W3 + FF_W5) * X7) >> 3;
++
++        X8 = X0;
++        X1 = FF_W6 * X3 + 4;
++        X2 = X1 >> 3;
++        X3 = (X1 + (FF_W2 - FF_W6) * X3) >> 3;
++    } else {
++        if (!((X1 = (long)blk[8 * 4] << 8) | (X2 = blk[8 * 6]) |
++              (X3 = blk[8 * 2]) | (X4 = blk[8 * 1]) | (X5 = blk[8 * 7]) |
++              (X6 = blk[8 * 5]) | (X7 = blk[8 * 3]))) {
++            short v = ff_iclp(((long)blk[0] + 32) >> 6);
++            blk[8 * 0] = blk[8 * 1] = blk[8 * 2] = blk[8 * 3] =
++                blk[8 * 4] = blk[8 * 5] = blk[8 * 6] = blk[8 * 7] = v;
++            return;
++        }
++        X0 = ((long)blk[0] << 8) + 8192;
++
++        X8 = FF_W7 * (X4 + X5) + 4;
++        X4 = (X8 + (FF_W1 - FF_W7) * X4) >> 3;
++        X5 = (X8 - (FF_W1 + FF_W7) * X5) >> 3;
++        X8 = FF_W3 * (X6 + X7) + 4;
++        X6 = (X8 - (FF_W3 - FF_W5) * X6) >> 3;
++        X7 = (X8 - (FF_W3 + FF_W5) * X7) >> 3;
++
++        X8 = X0 + X1;
++        X0 -= X1;
++        X1 = FF_W6 * (X3 + X2) + 4;
++        X2 = (X1 - (FF_W2 + FF_W6) * X2) >> 3;
++        X3 = (X1 + (FF_W2 - FF_W6) * X3) >> 3;
++    }
++    X1 = X4 + X6;
++    X4 -= X6;
++    X6 = X5 + X7;
++    X5 -= X7;
++
++    X7 = X8 + X3;
++    X8 -= X3;
++    X3 = X0 + X2;
++    X0 -= X2;
++    X2 = (181 * (X4 + X5) + 128) >> 8;
++    X4 = (181 * (X4 - X5) + 128) >> 8;
++
++    blk[8 * 0] = ff_iclp((X7 + X1) >> 14);
++    blk[8 * 1] = ff_iclp((X3 + X2) >> 14);
++    blk[8 * 2] = ff_iclp((X0 + X4) >> 14);
++    blk[8 * 3] = ff_iclp((X8 + X6) >> 14);
++    blk[8 * 4] = ff_iclp((X8 - X6) >> 14);
++    blk[8 * 5] = ff_iclp((X0 - X4) >> 14);
++    blk[8 * 6] = ff_iclp((X3 - X2) >> 14);
++    blk[8 * 7] = ff_iclp((X7 - X1) >> 14);
++}
++
++/* Non-zero test of one 8-coefficient row: four longword ORs. */
++static uint32_t
++ff_row_nz(const short *r)
++{
++    return FF_LD32(r) | FF_LD32(r + 2) | FF_LD32(r + 4) | FF_LD32(r + 6);
++}
++
++void
++ff_idct(short *const block)
++{
++    int i;
++    int rows;
++    short v;
++    uint32_t *l;
++    uint32_t pair;
++
++    /* rows = 1 + index of the last row holding a non-zero coefficient */
++    rows = 8;
++    while (rows > 1 && ff_row_nz(block + (rows - 1) * 8) == 0) {
++        rows--;
++    }
++
++    if (rows == 1) {
++        if ((block[1] | block[2] | block[3] | block[4] | block[5] |
++             block[6] | block[7]) == 0) {
++            /* DC only. */
++            v = ff_iclp((((long)block[0] << 3) + 32) >> 6);
++            pair = ((uint32_t)(uint16_t)v << 16) | (uint32_t)(uint16_t)v;
++            l = (uint32_t *)block;
++            for (i = 0; i < 32; i += 4) {
++                l[i] = pair;
++                l[i + 1] = pair;
++                l[i + 2] = pair;
++                l[i + 3] = pair;
++            }
++            return;
++        }
++        ff_idct_row(block);
++        for (i = 0; i < 8; i++) {
++            v = ff_iclp(((long)block[i] + 32) >> 6);
++            block[8 * 1 + i] = block[8 * 2 + i] = block[8 * 3 + i] =
++                block[8 * 4 + i] = block[8 * 5 + i] = block[8 * 6 + i] =
++                block[8 * 7 + i] = v;
++            block[i] = v;
++        }
++        return;
++    }
++
++    for (i = 0; i < rows; i++) {
++        ff_idct_row(block + 8 * i);
++    }
++    /* Rows >= rows were all zero and stay zero (as idct_int32 leaves them). */
++    for (i = 0; i < 8; i++) {
++        ff_idct_col(block + i, rows <= 4);
++    }
++}
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/ff_xvid_fast.h xvid/ff_xvid_fast.h
+--- xvid/ff_xvid_fast.h	1970-01-01 01:00:00
++++ xvid/ff_xvid_fast.h	2026-12-20 12:55:27
+@@ -0,0 +1,26 @@
++/*
++ * ff_xvid_fast.h - FastForward fast block helpers for xvidcore
++ * (FastForward code, see ff_xvid_fast.c).
++ */
++#ifndef FF_XVID_FAST_H
++#define FF_XVID_FAST_H
++
++void ff_xvid_fast_init(void);
++void ff_transfer8x8_copy(uint8_t * const dst, const uint8_t * const src,
++    const uint32_t stride);
++void ff_transfer_16to8copy(uint8_t * const dst, const int16_t * const src,
++    uint32_t stride);
++void ff_transfer_16to8add(uint8_t * const dst, const int16_t * const src,
++    uint32_t stride);
++void ff_interpolate8x8_halfpel_h(uint8_t * const dst,
++    const uint8_t * const src, const uint32_t stride,
++    const uint32_t rounding);
++void ff_interpolate8x8_halfpel_v(uint8_t * const dst,
++    const uint8_t * const src, const uint32_t stride,
++    const uint32_t rounding);
++void ff_interpolate8x8_halfpel_hv(uint8_t * const dst,
++    const uint8_t * const src, const uint32_t stride,
++    const uint32_t rounding);
++void ff_idct(short *const block);
++
++#endif
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/ff_xvid_glue.c xvid/ff_xvid_glue.c
+--- xvid/ff_xvid_glue.c	1970-01-01 01:00:00
++++ xvid/ff_xvid_glue.c	2026-12-20 11:00:34
+@@ -0,0 +1,72 @@
++/*
++** ff_xvid_glue.c - FastForward / SAS/C runtime shims for xvidcore.
++**
++** See ff_xvid_glue.h. The plugin publishes its FFHost in ff_XvidHost
++** before calling into xvid; without a host the allocator falls back to
++** exec.library (or the C library on a host build).
++**
++** This file is part of the xvidcore port and is distributed under the GPL.
++*/
++
++#include "portab.h"
++
++#ifdef FF_XVID_GLUE
++
++#undef malloc
++#undef free
++
++#ifdef __SASC
++#include <exec/types.h>
++#include <exec/memory.h>
++#include <proto/exec.h>
++#include <libraries/ffplugin.h>
++
++struct FFHost *ff_XvidHost = NULL;
++#endif
++
++/* Each block carries a 4-byte header with its total size. */
++void *ff_xvid_malloc(size_t size)
++{
++    uint32_t total;
++    uint32_t *p;
++
++    if (size == 0) {
++        return NULL;
++    }
++    total = (uint32_t)size + (uint32_t)sizeof(uint32_t);
++#ifdef __SASC
++    if (ff_XvidHost != NULL) {
++        p = (uint32_t *)ff_XvidHost->fh_Alloc(total, MEMF_ANY);
++    } else {
++        p = (uint32_t *)AllocMem(total, MEMF_ANY);
++    }
++#else
++    p = (uint32_t *)malloc(total);
++#endif
++    if (p == NULL) {
++        return NULL;
++    }
++    p[0] = total;
++    return (void *)(p + 1);
++}
++
++void ff_xvid_free(void *ptr)
++{
++    uint32_t *p;
++
++    if (ptr == NULL) {
++        return;
++    }
++    p = ((uint32_t *)ptr) - 1;
++#ifdef __SASC
++    if (ff_XvidHost != NULL) {
++        ff_XvidHost->fh_Free((APTR)p, p[0]);
++    } else {
++        FreeMem((APTR)p, p[0]);
++    }
++#else
++    free(p);
++#endif
++}
++
++#endif /* FF_XVID_GLUE */
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/ff_xvid_glue.h xvid/ff_xvid_glue.h
+--- xvid/ff_xvid_glue.h	1970-01-01 01:00:00
++++ xvid/ff_xvid_glue.h	2026-12-20 11:00:23
+@@ -0,0 +1,52 @@
++/*
++** ff_xvid_glue.h - FastForward / SAS/C environment for the xvidcore
++** decoder (mpeg4video.codec).
++**
++** portab.h includes this file first when FF_XVID_GLUE is defined (always
++** under __SASC; optionally on a host compiler to test this path). It
++** provides what portab.h otherwise takes from <inttypes.h> and the
++** per-compiler sections:
++**
++**  - fixed-width integer typedefs. SAS/C 6 has no 64-bit type, so on
++**    SAS/C int64_t is 32 bits: xvid uses it only for VOP time stamps,
++**    whose differences (B-frame TRB/TRD) wrap consistently;
++**  - architecture: generic C, 32-bit pointers, big-endian on 68k;
++**  - DPRINTF / read_counter / BSWAP / DECLARE_ALIGNED_MATRIX;
++**  - memory through ff_xvid_malloc / ff_xvid_free (ff_xvid_glue.c),
++**    which allocate through the plugin's FFHost.
++**
++** This file is part of the xvidcore port and is distributed under the GPL.
++*/
++
++#ifndef FF_XVID_GLUE_H
++#define FF_XVID_GLUE_H
++
++#include <stddef.h>
++#include <string.h>
++#include <stdlib.h>
++
++#ifdef __SASC
++typedef signed char     int8_t;
++typedef unsigned char   uint8_t;
++typedef signed short    int16_t;
++typedef unsigned short  uint16_t;
++typedef signed long     int32_t;
++typedef unsigned long   uint32_t;
++typedef signed long     int64_t;    /* see above: 32 bits on SAS/C */
++typedef unsigned long   uint64_t;
++
++#define ARCH_IS_GENERIC
++#define ARCH_IS_32BIT
++#define ARCH_IS_BIG_ENDIAN
++#else
++#include <stdint.h>
++#endif
++
++void *ff_xvid_malloc(size_t size);
++void  ff_xvid_free(void *ptr);
++
++/* mem_align.c is the only malloc/free user. */
++#define malloc(n) ff_xvid_malloc(n)
++#define free(p)   ff_xvid_free(p)
++
++#endif /* FF_XVID_GLUE_H */
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/ff_xvid_stubs.c xvid/ff_xvid_stubs.c
+--- xvid/ff_xvid_stubs.c	1970-01-01 01:00:00
++++ xvid/ff_xvid_stubs.c	2026-12-20 10:59:39
+@@ -0,0 +1,15 @@
++/* Decoder-only build: tables shared with the encoder, encoder stubs. */
++#include "portab.h"
++#include "xvid.h"
++#include "encoder.h"
++
++/* From motion/estimation_common.c (used by decoder.c chroma MV rounding). */
++const uint32_t roundtab_76[16] =
++{ 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1 };
++const uint32_t roundtab_79[4] =
++{ 0, 1, 0, 0 };
++
++int enc_create(xvid_enc_create_t *create) { (void)create; return XVID_ERR_FAIL; }
++int enc_destroy(Encoder *pEnc) { (void)pEnc; return XVID_ERR_FAIL; }
++int enc_encode(Encoder *pEnc, xvid_enc_frame_t *frame, xvid_enc_stats_t *stats)
++{ (void)pEnc; (void)frame; (void)stats; return XVID_ERR_FAIL; }
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/global.h xvid/global.h
+--- xvid/global.h	2026-12-22 18:52:03
++++ xvid/global.h	2026-12-20 11:00:34
+@@ -224,7 +224,7 @@
+ 	VECTOR amv; /* average motion vectors from GMC  */
+ 	int32_t mcsel;
+ 	
+-	VECTOR  mvs_avg;      //CK average of field motion vectors
++	VECTOR  mvs_avg;      /*CK average of field motion vectors */
+ 
+ /* This structure has become way to big! What to do? Split it up?   */
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/image/colorspace.c xvid/image/colorspace.c
+--- xvid/image/colorspace.c	2026-12-22 18:52:03
++++ xvid/image/colorspace.c	2026-12-20 11:04:08
+@@ -25,8 +25,8 @@
+ 
+ #include <string.h>				/* memcpy */
+ 
+-#include "../global.h"
+-#include "colorspace.h"
++#include "global.h"
++#include "image/colorspace.h"
+ 
+ /* function pointers */
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/image/colorspace.h xvid/image/colorspace.h
+--- xvid/image/colorspace.h	2026-12-22 18:52:03
++++ xvid/image/colorspace.h	2026-12-20 11:04:08
+@@ -26,7 +26,7 @@
+ #ifndef _COLORSPACE_H
+ #define _COLORSPACE_H
+ 
+-#include "../portab.h"
++#include "portab.h"
+ 
+ /* initialize tables */
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/image/font.c xvid/image/font.c
+--- xvid/image/font.c	2026-12-22 18:52:03
++++ xvid/image/font.c	2026-12-20 11:04:08
+@@ -26,8 +26,8 @@
+ #include <stdio.h>
+ #include <stdarg.h>
+ 
+-#include "image.h"
+-#include "font.h"
++#include "image/image.h"
++#include "image/font.h"
+ 
+ #define FONT_WIDTH	4
+ #define FONT_HEIGHT	6
+@@ -589,9 +589,18 @@
+ 	char buf[FONT_BUF_SZ];
+ 	int i;
+ 
++#ifdef FF_XVID_GLUE
++	/* FastForward: debug overlay only (XVID_DEBUG flags); no vsprintf
++	 * without the C runtime, so draw the format string as-is. */
++	for (i = 0; i < FONT_BUF_SZ - 1 && fmt[i] != 0; i++)
++		buf[i] = fmt[i];
++	buf[i] = 0;
++	(void)args;
++#else
+ 	va_start(args, fmt);
+ 	vsprintf(buf, fmt, args);
+ 	va_end(args);
++#endif
+ 
+ 	for (i = 0; i < buf[i]; i++) {
+ 		const char * font;
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/image/font.h xvid/image/font.h
+--- xvid/image/font.h	2026-12-22 18:52:03
++++ xvid/image/font.h	2026-12-20 11:04:08
+@@ -26,7 +26,7 @@
+ #ifndef _XVID_FONT_H_
+ #define _XVID_FONT_H_
+ 
+-#include "image.h"
++#include "image/image.h"
+ 
+ void image_printf(IMAGE * img, int edged_width, int height, int x, int y, char *fmt, ...);
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/image/image.c xvid/image/image.c
+--- xvid/image/image.c	2026-12-22 18:52:03
++++ xvid/image/image.c	2026-12-20 11:04:08
+@@ -26,17 +26,17 @@
+ #include <stdlib.h>
+ #include <string.h>				/* memcpy, memset */
+ #include <math.h>
+-#include "../portab.h"
+-#include "../global.h"			/* XVID_CSP_XXX's */
+-#include "../xvid.h"			/* XVID_CSP_XXX's */
+-#include "image.h"
+-#include "colorspace.h"
+-#include "interpolate8x8.h"
+-#include "../utils/mem_align.h"
+-#include "../motion/sad.h"
+-#include "../utils/emms.h"
++#include "portab.h"
++#include "global.h"			/* XVID_CSP_XXX's */
++#include "xvid.h"			/* XVID_CSP_XXX's */
++#include "image/image.h"
++#include "image/colorspace.h"
++#include "image/interpolate8x8.h"
++#include "utils/mem_align.h"
++#include "motion/sad.h"
++#include "utils/emms.h"
+ 
+-#include "font.h"		/* XXX: remove later */
++#include "image/font.h"		/* XXX: remove later */
+ 
+ #define SAFETY	64
+ #define EDGE_SIZE2  (EDGE_SIZE/2)
+@@ -760,6 +760,7 @@
+ 	return -1;
+ }
+ 
++#ifndef FF_XVID_GLUE /* encoder statistics: float/log10 */
+ float
+ image_psnr(IMAGE * orig_image,
+ 		   IMAGE * recon_image,
+@@ -791,8 +792,10 @@
+ 
+ 	return psnr_y;
+ }
++#endif
+ 
+ 
++#ifndef FF_XVID_GLUE /* encoder statistics: float/log10 */
+ float sse_to_PSNR(long sse, int pixels)
+ {
+         if (sse==0)
+@@ -801,6 +804,7 @@
+         return 48.131F - 10*(float)log10((float)sse/(float)(pixels));   /* log10(255*255)=4.8131 */
+ 
+ }
++#endif
+ 
+ long plane_sse(uint8_t *orig,
+ 			   uint8_t *recon,
+@@ -917,6 +921,7 @@
+ 
+ #include <stdio.h>
+ 
++#ifndef FF_XVID_GLUE /* debug file dump; no stdio in plugins */
+ int
+ image_dump_yuvpgm(const IMAGE * image,
+ 				  const uint32_t edged_width,
+@@ -956,8 +961,10 @@
+ 	fclose(f);
+ 	return 0;
+ }
++#endif
+ 
+ 
++#ifndef FF_XVID_GLUE /* encoder statistics: float/log10 */
+ float
+ image_mad(const IMAGE * img1,
+ 		  const IMAGE * img2,
+@@ -986,6 +993,7 @@
+ 
+ 	return (float) sum / (width * height * 3 / 2);
+ }
++#endif
+ 
+ void
+ output_slice(IMAGE * cur, int stride, int width, xvid_image_t* out_frm, int mbx, int mby,int mbl) {
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/image/image.h xvid/image/image.h
+--- xvid/image/image.h	2026-12-22 18:52:03
++++ xvid/image/image.h	2026-12-20 11:04:08
+@@ -28,10 +28,10 @@
+ 
+ #include <stdlib.h>
+ 
+-#include "../portab.h"
+-#include "../global.h"
+-#include "colorspace.h"
+-#include "../xvid.h"
++#include "portab.h"
++#include "global.h"
++#include "image/colorspace.h"
++#include "xvid.h"
+ 
+ #define EDGE_SIZE  64
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/image/interpolate8x8.c xvid/image/interpolate8x8.c
+--- xvid/image/interpolate8x8.c	2026-12-22 18:52:03
++++ xvid/image/interpolate8x8.c	2026-12-20 11:04:08
+@@ -23,9 +23,9 @@
+  *
+  ****************************************************************************/
+ 
+-#include "../portab.h"
+-#include "../global.h"
+-#include "interpolate8x8.h"
++#include "portab.h"
++#include "global.h"
++#include "image/interpolate8x8.h"
+ 
+ /* function pointers */
+ INTERPOLATE8X8_PTR interpolate8x8_halfpel_h;
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/image/interpolate8x8.h xvid/image/interpolate8x8.h
+--- xvid/image/interpolate8x8.h	2026-12-22 18:52:03
++++ xvid/image/interpolate8x8.h	2026-12-20 11:04:08
+@@ -26,7 +26,7 @@
+ #ifndef _INTERPOLATE8X8_H_
+ #define _INTERPOLATE8X8_H_
+ 
+-#include "../utils/mem_transfer.h"
++#include "utils/mem_transfer.h"
+ 
+ typedef void (INTERPOLATE8X8) (uint8_t * const dst,
+ 							   const uint8_t * const src,
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/image/postprocessing.c xvid/image/postprocessing.c
+--- xvid/image/postprocessing.c	2026-12-22 18:52:03
++++ xvid/image/postprocessing.c	2026-12-20 11:34:13
+@@ -28,11 +28,11 @@
+ #include <string.h>
+ #include <math.h>
+ 
+-#include "../portab.h"
+-#include "../global.h"
+-#include "image.h"
+-#include "../utils/emms.h"
+-#include "postprocessing.h"
++#include "portab.h"
++#include "global.h"
++#include "image/image.h"
++#include "utils/emms.h"
++#include "image/postprocessing.h"
+ 
+ /* function pointers */
+ IMAGEBRIGHTNESS_PTR image_brightness;
+@@ -42,8 +42,20 @@
+    Note that the MIN/MAX macros assume signed shift - if your compiler
+    doesn't do signed shifts, use the default MIN/MAX macros from global.h */
+ 
++#ifdef FF_XVID_GLUE
++/*
++ * FastForward: functions, not macros. The filter nests FAST_MAX seven
++ * deep and each macro argument appears three times, so the expansion
++ * grows as 3^7 and overflows SAS/C's macro buffer (Error 81).
++ */
++static __inline int ff_fast_max(int x, int y) { return (x > y) ? x : y; }
++static __inline int ff_fast_min(int x, int y) { return (x < y) ? x : y; }
++#define FAST_MAX(x,y) ff_fast_max((x), (y))
++#define FAST_MIN(x,y) ff_fast_min((x), (y))
++#else
+ #define FAST_MAX(x,y) ((x) - ((((x) - (y))>>(32 - 1)) & ((x) - (y))))
+ #define FAST_MIN(x,y) ((x) + ((((y) - (x))>>(32 - 1)) & ((y) - (x))))
++#endif
+ #define FAST_ABS(x) ((((int)(x)) >> 31) ^ ((int)(x))) - (((int)(x)) >> 31)
+ #define ABS(X)    (((X)>0)?(X):-(X)) 
+ 
+@@ -338,6 +350,19 @@
+ 	int i, j;
+ 	int patt[4] = { -1,0,1,0 };
+ 
++#ifdef FF_XVID_GLUE
++	/* FastForward: film-grain noise (XVID_FILMEFFECT only) needs float
++	 * and rand(); never requested here, so leave it silent. */
++	memset(tbls->xvid_noise1, 0, sizeof(tbls->xvid_noise1));
++	memset(tbls->xvid_noise2, 0, sizeof(tbls->xvid_noise2));
++	for (i = 0; i < MAX_RES; i++)
++		for (j = 0; j < 3; j++) {
++			tbls->xvid_prev_shift[i][j] = tbls->xvid_noise1;
++			tbls->xvid_prev_shift[i][3 + j] = tbls->xvid_noise2;
++		}
++	(void)patt;
++#else
++
+ 	emms();
+ 
+ 	srand(123457);
+@@ -393,6 +418,7 @@
+ 			tbls->xvid_prev_shift[i][j] = tbls->xvid_noise1 + (rand() & (MAX_SHIFT - 1));
+ 			tbls->xvid_prev_shift[i][3 + j] = tbls->xvid_noise2 + (rand() & (MAX_SHIFT - 1));
+ 		}
++#endif
+ }
+ 
+ void add_noise(XVID_POSTPROC *tbls, uint8_t *dst, uint8_t *src, int stride, int width, int height, int shiftptr, int quant)
+@@ -406,7 +432,16 @@
+ 	{
+         int8_t *src2 = (int8_t *) src;
+ 
++#ifdef FF_XVID_GLUE
++		{
++			/* FastForward: no rand() in plugins; small LCG. */
++			static uint32_t ff_noise_seed = 123457;
++			ff_noise_seed = ff_noise_seed * 1103515245UL + 12345UL;
++			shift = (int)((ff_noise_seed >> 16) & (MAX_SHIFT - 1));
++		}
++#else
+ 		shift = rand() & (MAX_SHIFT - 1);
++#endif
+ 
+ 		shift &= ~7;
+ 		for(x = 0; x < width; x++)
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/image/postprocessing.h xvid/image/postprocessing.h
+--- xvid/image/postprocessing.h	2026-12-22 18:52:03
++++ xvid/image/postprocessing.h	2026-12-20 11:04:08
+@@ -27,7 +27,7 @@
+ #define _POSTPROCESSING_H_
+ 
+ #include <stdlib.h>
+-#include "../portab.h"
++#include "portab.h"
+ 
+ /* Filtering thresholds */
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/image/qpel.c xvid/image/qpel.c
+--- xvid/image/qpel.c	2026-12-22 18:52:03
++++ xvid/image/qpel.c	2026-12-20 11:04:08
+@@ -27,8 +27,8 @@
+ 
+ #include <stdio.h>
+ 
+-#include "../portab.h"
+-#include "qpel.h"
++#include "portab.h"
++#include "image/qpel.h"
+ 
+ /* Quarterpel FIR definition
+  ****************************************************************************/
+@@ -88,7 +88,7 @@
+ #define FUNC_HA_UP  H_Pass_Avrg_Up_16_C_ref
+ #define FUNC_VA_UP  V_Pass_Avrg_Up_16_C_ref
+ 
+-#include "qpel.c"   /* self-include ourself */
++#include "image/qpel.c"   /* self-include ourself */
+ 
+ /* note: B-frame always uses Rnd=0... */
+ #define STORE(d,s)  (d) = ( (s)+(d)+1 ) >> 1
+@@ -99,7 +99,7 @@
+ #define FUNC_HA_UP  H_Pass_Avrg_Up_16_Add_C_ref
+ #define FUNC_VA_UP  V_Pass_Avrg_Up_16_Add_C_ref
+ 
+-#include "qpel.c"   /* self-include ourself */
++#include "image/qpel.c"   /* self-include ourself */
+ 
+ #undef SIZE
+ #undef TABLE
+@@ -117,7 +117,7 @@
+ #define FUNC_HA_UP  H_Pass_Avrg_Up_8_C_ref
+ #define FUNC_VA_UP  V_Pass_Avrg_Up_8_C_ref
+ 
+-#include "qpel.c"   /* self-include ourself */
++#include "image/qpel.c"   /* self-include ourself */
+ 
+ /* note: B-frame always uses Rnd=0... */
+ #define STORE(d,s)  (d) = ( (s)+(d)+1 ) >> 1
+@@ -128,7 +128,7 @@
+ #define FUNC_HA_UP  H_Pass_Avrg_Up_8_Add_C_ref
+ #define FUNC_VA_UP  V_Pass_Avrg_Up_8_Add_C_ref
+ 
+-#include "qpel.c"   /* self-include ourself */
++#include "image/qpel.c"   /* self-include ourself */
+ 
+ #undef SIZE
+ #undef TABLE
+@@ -150,7 +150,7 @@
+ #define FUNC_HA_UP  H_Pass_Avrg_Up_16_C
+ #define FUNC_VA_UP  V_Pass_Avrg_Up_16_C
+ 
+-#include "qpel.c"   /* self-include ourself */
++#include "image/qpel.c"   /* self-include ourself */
+ 
+ /* note: B-frame always uses Rnd=0... */
+ #define STORE(d,s)  (d) = ( (s)+(d)+1 ) >> 1
+@@ -161,7 +161,7 @@
+ #define FUNC_HA_UP  H_Pass_Avrg_Up_16_Add_C
+ #define FUNC_VA_UP  V_Pass_Avrg_Up_16_Add_C
+ 
+-#include "qpel.c"   /* self-include ourself */
++#include "image/qpel.c"   /* self-include ourself */
+ 
+ #undef SIZE
+ #undef TABLE
+@@ -179,7 +179,7 @@
+ #define FUNC_HA_UP  H_Pass_Avrg_Up_8_C
+ #define FUNC_VA_UP  V_Pass_Avrg_Up_8_C
+ 
+-#include "qpel.c"   /* self-include ourself */
++#include "image/qpel.c"   /* self-include ourself */
+ 
+ /* note: B-frame always uses Rnd=0... */
+ #define STORE(d,s)  (d) = ( (s)+(d)+1 ) >> 1
+@@ -190,7 +190,7 @@
+ #define FUNC_HA_UP  H_Pass_Avrg_Up_8_Add_C
+ #define FUNC_VA_UP  V_Pass_Avrg_Up_8_Add_C
+ 
+-#include "qpel.c"   /* self-include ourself */
++#include "image/qpel.c"   /* self-include ourself */
+ 
+ #undef SIZE
+ #undef TABLE
+@@ -243,7 +243,7 @@
+ /* mmx impl. declaration (see. qpel_mmx.asm
+  ****************************************************************************/
+ 
+-#if defined (ARCH_IS_IA32) || defined(ARCH_IS_X86_64)
++#if defined (ARCH_IS_IA32) || defined(ARCH_IS_X86_64)
+ extern XVID_QP_PASS_SIGNATURE(xvid_H_Pass_16_mmx);
+ extern XVID_QP_PASS_SIGNATURE(xvid_H_Pass_Avrg_16_mmx);
+ extern XVID_QP_PASS_SIGNATURE(xvid_H_Pass_Avrg_Up_16_mmx);
+@@ -371,7 +371,7 @@
+ #endif
+ 
+ /* Arrays definitions, according to the target platform */
+-
++
+ #if !defined(ARCH_IS_X86_64) && !defined(ARCH_IS_IA32)
+ /* Only ia32/ia64 will use these tables outside this file so mark them
+ * static for all other archs */
+@@ -823,10 +823,10 @@
+ }
+ #undef CLIP_STORE
+ 
+-//////////////////////////////////////////////////////////
+-// vertical passes
+-//////////////////////////////////////////////////////////
+-// Note: for vertical passes, width (W) needs only be 8 or 16.
++/*//////////////////////////////////////////////////////// */
++/* vertical passes */
++/*//////////////////////////////////////////////////////// */
++/* Note: for vertical passes, width (W) needs only be 8 or 16. */
+ 
+ #define CLIP_STORE(D,C) \
+   if (C<0) C = 0; else if (C>(255<<5)) C = 255; else C = C>>5;  \
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/image/qpel.h xvid/image/qpel.h
+--- xvid/image/qpel.h	2026-12-22 18:52:03
++++ xvid/image/qpel.h	2026-12-20 11:04:08
+@@ -26,8 +26,8 @@
+ #ifndef _XVID_QPEL_H_
+ #define _XVID_QPEL_H_
+ 
+-#include "interpolate8x8.h"
+-#include "../utils/mem_transfer.h"
++#include "image/interpolate8x8.h"
++#include "utils/mem_transfer.h"
+ 
+ /*****************************************************************************
+  * Signatures
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/image/reduced.c xvid/image/reduced.c
+--- xvid/image/reduced.c	2026-12-22 18:52:03
++++ xvid/image/reduced.c	2026-12-20 11:04:08
+@@ -23,9 +23,9 @@
+  *
+  ****************************************************************************/
+ 
+-#include "../portab.h"
+-#include "../global.h"
+-#include "reduced.h"
++#include "portab.h"
++#include "global.h"
++#include "image/reduced.h"
+ 
+ /* function pointers */
+ COPY_UPSAMPLED_8X8_16TO8 * copy_upsampled_8x8_16to8;
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/image/reduced.h xvid/image/reduced.h
+--- xvid/image/reduced.h	2026-12-22 18:52:03
++++ xvid/image/reduced.h	2026-12-20 11:04:08
+@@ -26,7 +26,7 @@
+ #ifndef _REDUCED_H_
+ #define _REDUCED_H_
+ 
+-#include "../portab.h"
++#include "portab.h"
+ 
+ /* decoding */
+ typedef void (COPY_UPSAMPLED_8X8_16TO8) (uint8_t *Dst, const int16_t *Src, const int BpS);
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/motion/estimation.h xvid/motion/estimation.h
+--- xvid/motion/estimation.h	2026-12-22 18:52:03
++++ xvid/motion/estimation.h	2026-12-20 11:04:08
+@@ -28,8 +28,8 @@
+ #ifndef _ESTIMATION_H_
+ #define _ESTIMATION_H_
+ 
+-#include "../portab.h"
+-#include "../global.h"
++#include "portab.h"
++#include "global.h"
+ 
+ /* hard coded motion search parameters */
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/motion/gmc.c xvid/motion/gmc.c
+--- xvid/motion/gmc.c	2026-12-22 18:52:03
++++ xvid/motion/gmc.c	2026-12-20 11:04:08
+@@ -23,11 +23,11 @@
+  *
+  ****************************************************************************/
+ 
+-#include "../portab.h"
+-#include "../global.h"
+-#include "../encoder.h"
+-#include "gmc.h"
+-#include "../utils/emms.h"
++#include "portab.h"
++#include "global.h"
++#include "encoder.h"
++#include "motion/gmc.h"
++#include "utils/emms.h"
+ 
+ #include <stdio.h>
+ 
+@@ -431,7 +431,7 @@
+   }
+ }
+ 
+-//////////////////////////////////////////////////////////
++/*//////////////////////////////////////////////////////// */
+ 
+ static
+ void Predict_16x16_mmx(const NEW_GMC_DATA * const This,
+@@ -472,7 +472,7 @@
+         Offsets[   i] = u;
+         Offsets[16+i] = v;
+       }
+-          // batch 8 input pixels when linearity says it's ok
++          /* batch 8 input pixels when linearity says it's ok */
+ 
+       UV1 = (Offsets[0] | (Offsets[16]<<16)) & 0xfff0fff0U;
+       UV2 = (Offsets[7] | (Offsets[23]<<16)) & 0xfff0fff0U;
+@@ -498,8 +498,8 @@
+         Offsets[   i] = (u<0) ? 0 : (u>=W) ? W : u;
+         Offsets[16+i] = (v<0) ? 0 : (v>=H) ? H : v;
+       }
+-        // due to boundary clipping, we cannot infer the 8-pixels batchability
+-        // simply by using the linearity. Oh well, not a big deal...
++        /* due to boundary clipping, we cannot infer the 8-pixels batchability */
++        /* simply by using the linearity. Oh well, not a big deal... */
+       GMC_Core_Non_Lin_8(dst,   Offsets,   src, srcstride, Rounder);
+       GMC_Core_Non_Lin_8(dst+8, Offsets+8, src, srcstride, Rounder);
+     }
+@@ -547,7 +547,7 @@
+         Offsets[16+i] = v;
+       }
+ 
+-          // batch 8 input pixels when linearity says it's ok
++          /* batch 8 input pixels when linearity says it's ok */
+ 			UV1 = (Offsets[ 0] | (Offsets[16]<<16)) & 0xfff0fff0U;
+ 			UV2 = (Offsets[ 7] | (Offsets[23]<<16)) & 0xfff0fff0U;
+ 			if (UV1+7*16==UV2)
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/motion/gmc.h xvid/motion/gmc.h
+--- xvid/motion/gmc.h	2026-12-22 18:52:03
++++ xvid/motion/gmc.h	2026-12-20 11:04:08
+@@ -23,8 +23,8 @@
+  *
+  ****************************************************************************/
+ 
+-#include "../portab.h"
+-#include "../global.h"
++#include "portab.h"
++#include "global.h"
+ 
+ /* *************************************************************
+  * will initialize internal pointers
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/motion/motion.h xvid/motion/motion.h
+--- xvid/motion/motion.h	2026-12-22 18:52:03
++++ xvid/motion/motion.h	2026-12-20 11:04:08
+@@ -28,8 +28,8 @@
+ #ifndef _MOTION_H_
+ #define _MOTION_H_
+ 
+-#include "../portab.h"
+-#include "../global.h"
++#include "portab.h"
++#include "global.h"
+ 
+ /*****************************************************************************
+  * Modified rounding tables -- defined in estimation_common.c
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/motion/motion_comp.c xvid/motion/motion_comp.c
+--- xvid/motion/motion_comp.c	2026-12-22 18:52:03
++++ xvid/motion/motion_comp.c	2026-12-20 11:04:08
+@@ -26,12 +26,12 @@
+ 
+ #include <stdio.h>
+ 
+-#include "../encoder.h"
+-#include "../utils/mbfunctions.h"
+-#include "../image/interpolate8x8.h"
+-#include "../image/qpel.h"
+-#include "../utils/timer.h"
+-#include "motion.h"
++#include "encoder.h"
++#include "utils/mbfunctions.h"
++#include "image/interpolate8x8.h"
++#include "image/qpel.h"
++#include "utils/timer.h"
++#include "motion/motion.h"
+ 
+  /*
+  * getref: calculate reference image pointer
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/motion/motion_smp.h xvid/motion/motion_smp.h
+--- xvid/motion/motion_smp.h	2026-12-22 18:52:03
++++ xvid/motion/motion_smp.h	2026-12-20 11:01:35
+@@ -29,7 +29,12 @@
+ #ifndef SMP_MOTION_H
+ #define SMP_MOTION_H
+ 
+-#ifdef WIN32
++#if defined(FF_XVID_GLUE)
++
++/* FastForward: decoder only, no threads (encoder structures only). */
++# define pthread_t long
++
++#elif defined(WIN32)
+ 
+ # include <windows.h>
+ # define pthread_t				HANDLE
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/motion/sad.c xvid/motion/sad.c
+--- xvid/motion/sad.c	2026-12-22 18:52:03
++++ xvid/motion/sad.c	2026-12-20 11:04:08
+@@ -23,9 +23,9 @@
+  *
+  ****************************************************************************/
+ 
+-#include "../portab.h"
+-#include "../global.h"
+-#include "sad.h"
++#include "portab.h"
++#include "global.h"
++#include "motion/sad.h"
+ 
+ #include <stdlib.h>
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/motion/sad.h xvid/motion/sad.h
+--- xvid/motion/sad.h	2026-12-22 18:52:03
++++ xvid/motion/sad.h	2026-12-20 11:04:08
+@@ -26,7 +26,7 @@
+ #ifndef _ENCODER_SAD_H_
+ #define _ENCODER_SAD_H_
+ 
+-#include "../portab.h"
++#include "portab.h"
+ 
+ typedef void (sadInitFunc) (void);
+ typedef sadInitFunc *sadInitFuncPtr;
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/portab.h xvid/portab.h
+--- xvid/portab.h	2026-12-22 18:52:03
++++ xvid/portab.h	2026-12-20 11:00:23
+@@ -46,7 +46,15 @@
+   | For MSVC
+  *---------------------------------------------------------------------------*/
+ 
+-#if defined(_MSC_VER) || defined (__WATCOMC__)
++#if defined(__SASC) && !defined(FF_XVID_GLUE)
++#    define FF_XVID_GLUE
++#endif
++
++#if defined(FF_XVID_GLUE)
++
++#    include "ff_xvid_glue.h"
++
++#elif defined(_MSC_VER) || defined (__WATCOMC__)
+ #    define int8_t   char
+ #    define uint8_t  unsigned char
+ #    define int16_t  short
+@@ -205,6 +213,31 @@
+ /*****************************************************************************
+  *  GNU CC compiler stuff
+  ****************************************************************************/
++
++#elif defined(FF_XVID_GLUE) /* Compiler test */
++
++/*----------------------------------------------------------------------------
++  | FastForward (SAS/C 6, plain C; also host-testable)
++ *---------------------------------------------------------------------------*/
++
++static __inline void DPRINTF(int level, char *format, ...)
++{
++	(void)level;
++	(void)format;
++}
++
++#    define DECLARE_ALIGNED_MATRIX(name,sizex,sizey,type,alignment) \
++	type name##_storage[(sizex)*(sizey)+(alignment)-1]; \
++type * name = (type *) (((ptr_t) name##_storage+(alignment - 1)) & ~((ptr_t)(alignment)-1))
++
++#    define BSWAP(a) \
++	((a) = (((a) & 0xff) << 24)  | (((a) & 0xff00) << 8) | \
++	 (((a) >> 8) & 0xff00) | (((a) >> 24) & 0xff))
++
++static __inline int64_t read_counter(void)
++{
++	return 0;
++}
+ 
+ #elif defined(__GNUC__) || defined(__ICC) /* Compiler test */
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/prediction/mbprediction.c xvid/prediction/mbprediction.c
+--- xvid/prediction/mbprediction.c	2026-12-22 18:52:03
++++ xvid/prediction/mbprediction.c	2026-12-20 11:04:08
+@@ -26,13 +26,13 @@
+ 
+ #include <stdlib.h>
+ 
+-#include "../global.h"
+-#include "../encoder.h"
+-#include "mbprediction.h"
+-#include "../utils/mbfunctions.h"
+-#include "../bitstream/cbp.h"
+-#include "../bitstream/mbcoding.h"
+-#include "../bitstream/zigzag.h"
++#include "global.h"
++#include "encoder.h"
++#include "prediction/mbprediction.h"
++#include "utils/mbfunctions.h"
++#include "bitstream/cbp.h"
++#include "bitstream/mbcoding.h"
++#include "bitstream/zigzag.h"
+ 
+ 
+ static int __inline
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/prediction/mbprediction.h xvid/prediction/mbprediction.h
+--- xvid/prediction/mbprediction.h	2026-12-22 18:52:03
++++ xvid/prediction/mbprediction.h	2026-12-20 11:04:08
+@@ -27,9 +27,9 @@
+ #ifndef _MBPREDICTION_H_
+ #define _MBPREDICTION_H_
+ 
+-#include "../portab.h"
+-#include "../decoder.h"
+-#include "../global.h"
++#include "portab.h"
++#include "decoder.h"
++#include "global.h"
+ 
+ #define MIN(X, Y) ((X)<(Y)?(X):(Y))
+ #define MAX(X, Y) ((X)>(Y)?(X):(Y))
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/quant/quant.h xvid/quant/quant.h
+--- xvid/quant/quant.h	2026-12-22 18:52:03
++++ xvid/quant/quant.h	2026-12-20 11:04:08
+@@ -26,7 +26,7 @@
+ #ifndef _QUANT_H_
+ #define _QUANT_H_
+ 
+-#include "../portab.h"
++#include "portab.h"
+ 
+ /*****************************************************************************
+  * Common API for Intra (de)Quant functions
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/quant/quant_h263.c xvid/quant/quant_h263.c
+--- xvid/quant/quant_h263.c	2026-12-22 18:52:03
++++ xvid/quant/quant_h263.c	2026-12-20 11:04:08
+@@ -23,8 +23,8 @@
+  *
+  ****************************************************************************/
+ 
+-#include "../global.h"
+-#include "quant.h"
++#include "global.h"
++#include "quant/quant.h"
+ 
+ /*****************************************************************************
+  * Global function pointers
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/quant/quant_matrix.c xvid/quant/quant_matrix.c
+--- xvid/quant/quant_matrix.c	2026-12-22 18:52:03
++++ xvid/quant/quant_matrix.c	2026-12-20 11:04:08
+@@ -24,7 +24,7 @@
+  *
+  ****************************************************************************/
+ 
+-#include "quant_matrix.h"
++#include "quant/quant_matrix.h"
+ 
+ #define FIX(X)   (((X)==1) ? 0xFFFF : ((1UL << 16) / (X) + 1))
+ #define FIXL(X)    ((1UL << 16) / (X) - 1)
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/quant/quant_matrix.h xvid/quant/quant_matrix.h
+--- xvid/quant/quant_matrix.h	2026-12-22 18:52:03
++++ xvid/quant/quant_matrix.h	2026-12-20 11:04:08
+@@ -27,7 +27,7 @@
+ #ifndef _QUANT_MATRIX_H_
+ #define _QUANT_MATRIX_H_
+ 
+-#include "../portab.h"
++#include "portab.h"
+ 
+ #define SCALEBITS 17
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/quant/quant_mpeg.c xvid/quant/quant_mpeg.c
+--- xvid/quant/quant_mpeg.c	2026-12-22 18:52:03
++++ xvid/quant/quant_mpeg.c	2026-12-20 11:04:08
+@@ -23,9 +23,9 @@
+  *
+  ****************************************************************************/
+ 
+-#include "../global.h"
+-#include "quant.h"
+-#include "quant_matrix.h"
++#include "global.h"
++#include "quant/quant.h"
++#include "quant/quant_matrix.h"
+ 
+ /*****************************************************************************
+  * Global function pointers
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/utils/emms.c xvid/utils/emms.c
+--- xvid/utils/emms.c	2026-12-22 18:52:03
++++ xvid/utils/emms.c	2026-12-20 11:04:08
+@@ -23,8 +23,8 @@
+  *
+  ****************************************************************************/
+ 
+-#include "emms.h"
+-#include "../portab.h"
++#include "utils/emms.h"
++#include "portab.h"
+ 
+ /*****************************************************************************
+  * Library data, declared here
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/utils/mbfunctions.h xvid/utils/mbfunctions.h
+--- xvid/utils/mbfunctions.h	2026-12-22 18:52:03
++++ xvid/utils/mbfunctions.h	2026-12-20 11:04:08
+@@ -26,8 +26,8 @@
+ #ifndef _ENCORE_BLOCK_H
+ #define _ENCORE_BLOCK_H
+ 
+-#include "../encoder.h"
+-#include "../bitstream/bitstream.h"
++#include "encoder.h"
++#include "bitstream/bitstream.h"
+ 
+ 
+ /** MBTransQuant.c **/
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/utils/mbtransquant.c xvid/utils/mbtransquant.c
+--- xvid/utils/mbtransquant.c	2026-12-22 18:52:03
++++ xvid/utils/mbtransquant.c	2026-12-20 11:57:19
+@@ -29,20 +29,20 @@
+ #include <stdlib.h>
+ #include <string.h>
+ 
+-#include "../portab.h"
+-#include "mbfunctions.h"
++#include "portab.h"
++#include "utils/mbfunctions.h"
+ 
+-#include "../global.h"
+-#include "mem_transfer.h"
+-#include "timer.h"
+-#include "../bitstream/mbcoding.h"
+-#include "../bitstream/zigzag.h"
+-#include "../dct/fdct.h"
+-#include "../dct/idct.h"
+-#include "../quant/quant.h"
+-#include "../encoder.h"
++#include "global.h"
++#include "utils/mem_transfer.h"
++#include "utils/timer.h"
++#include "bitstream/mbcoding.h"
++#include "bitstream/zigzag.h"
++#include "dct/fdct.h"
++#include "dct/idct.h"
++#include "quant/quant.h"
++#include "encoder.h"
+ 
+-#include  "../quant/quant_matrix.h"
++#include  "quant/quant_matrix.h"
+ 
+ MBFIELDTEST_PTR MBFieldTest;
+ 
+@@ -159,12 +159,10 @@
+ 	int mpeg;
+ 	int scaler_lum, scaler_chr;
+ 
+-	quant_intraFuncPtr const dequant[2] =
+-		{
+-			dequant_h263_intra,
+-			dequant_mpeg_intra
+-		};
++	quant_intraFuncPtr dequant[2]; /* FastForward: C89 needs constant aggregate initialisers */
+ 
++	dequant[0] = dequant_h263_intra;
++	dequant[1] = dequant_mpeg_intra;
+ 	mpeg = !!(pParam->vol_flags & XVID_VOL_MPEGQUANT);
+ 	scaler_lum = get_dc_scaler(iQuant, 1);
+ 	scaler_chr = get_dc_scaler(iQuant, 0);
+@@ -205,12 +203,10 @@
+ 	int sum;
+ 	int code_block, mpeg;
+ 
+-	quant_interFuncPtr const quant[2] =
+-		{
+-			quant_h263_inter,
+-			quant_mpeg_inter
+-		};
++	quant_interFuncPtr quant[2]; /* FastForward: C89 needs constant aggregate initialisers */
+ 
++	quant[0] = quant_h263_inter;
++	quant[1] = quant_mpeg_inter;
+ 	mpeg = !!(pParam->vol_flags & XVID_VOL_MPEGQUANT);
+ 
+ 	for (i = 0; i < 6; i++) {
+@@ -281,12 +277,10 @@
+ {
+ 	int mpeg;
+ 
+-	quant_interFuncPtr const dequant[2] =
+-		{
+-			dequant_h263_inter,
+-			dequant_mpeg_inter
+-		};
++	quant_interFuncPtr dequant[2]; /* FastForward: C89 needs constant aggregate initialisers */
+ 
++	dequant[0] = dequant_h263_inter;
++	dequant[1] = dequant_mpeg_inter;
+ 	mpeg = !!(pParam->vol_flags & XVID_VOL_MPEGQUANT);
+ 
+ 	start_timer();
+@@ -350,14 +344,12 @@
+ 	const IMAGE * const pCurrent = &frame->image;
+ 
+ 	/* Array of function pointers, indexed by [add] */
+-	transfer_operation_16to8_t  * const functions[2] =
+-		{
+-			(transfer_operation_16to8_t*)transfer_16to8copy,
+-			(transfer_operation_16to8_t*)transfer_16to8add,
+-		};
++	transfer_operation_16to8_t * functions[2]; /* FastForward: C89 needs constant aggregate initialisers */
+ 
+ 	transfer_operation_16to8_t *transfer_op = NULL;
+ 
++	functions[0] = (transfer_operation_16to8_t*)transfer_16to8copy;
++	functions[1] = (transfer_operation_16to8_t*)transfer_16to8add;
+ 	/* Image pointers */
+ 	pY_Cur = pCurrent->y + (y_pos << 4) * stride  + (x_pos << 4);
+ 	pU_Cur = pCurrent->u + (y_pos << 3) * stride2 + (x_pos << 3);
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/utils/mem_align.c xvid/utils/mem_align.c
+--- xvid/utils/mem_align.c	2026-12-22 18:52:03
++++ xvid/utils/mem_align.c	2026-12-20 11:04:08
+@@ -25,7 +25,7 @@
+ 
+ #include <stdlib.h>
+ #include <stdio.h>
+-#include "mem_align.h"
++#include "utils/mem_align.h"
+ 
+ /*****************************************************************************
+  * xvid_malloc
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/utils/mem_align.h xvid/utils/mem_align.h
+--- xvid/utils/mem_align.h	2026-12-22 18:52:03
++++ xvid/utils/mem_align.h	2026-12-20 11:04:08
+@@ -26,7 +26,7 @@
+ #ifndef _MEM_ALIGN_H_
+ #define _MEM_ALIGN_H_
+ 
+-#include "../portab.h"
++#include "portab.h"
+ 
+ void *xvid_malloc(size_t size,
+ 				  uint8_t alignment);
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/utils/mem_transfer.c xvid/utils/mem_transfer.c
+--- xvid/utils/mem_transfer.c	2026-12-22 18:52:03
++++ xvid/utils/mem_transfer.c	2026-12-20 11:04:08
+@@ -23,8 +23,8 @@
+  *
+  ****************************************************************************/
+ 
+-#include "../global.h"
+-#include "mem_transfer.h"
++#include "global.h"
++#include "utils/mem_transfer.h"
+ 
+ /* Function pointers - Initialized in the xvid.c module */
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/utils/timer.c xvid/utils/timer.c
+--- xvid/utils/timer.c	2026-12-22 18:52:03
++++ xvid/utils/timer.c	2026-12-20 11:04:08
+@@ -25,7 +25,7 @@
+ 
+ #include <stdio.h>
+ #include <time.h>
+-#include "timer.h"
++#include "utils/timer.h"
+ 
+ #if defined(_PROFILING_)
+ 
+@@ -200,7 +200,7 @@
+ 
+ 	count_frames++;
+ 
+-	// only write log file every 50 processed frames //
++	/* only write log file every 50 processed frames // */
+ 	if (count_frames % 50) {
+ 		FILE *fp;
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/utils/timer.h xvid/utils/timer.h
+--- xvid/utils/timer.h	2026-12-22 18:52:03
++++ xvid/utils/timer.h	2026-12-20 11:04:08
+@@ -28,7 +28,7 @@
+ 
+ #if defined(_PROFILING_)
+ 
+-#include "../portab.h"
++#include "portab.h"
+ 
+ uint64_t count_frames;
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/xvid.c xvid/xvid.c
+--- xvid/xvid.c	2026-12-22 18:52:03
++++ xvid/xvid.c	2026-12-22 04:08:34
+@@ -28,7 +28,7 @@
+ #include <string.h>
+ #include <time.h>
+ 
+-#if !defined(_WIN32)
++#if !defined(_WIN32) && !defined(FF_XVID_GLUE)
+   #include <unistd.h>
+ #endif
+ 
+@@ -56,6 +56,9 @@
+ #include "bitstream/mbcoding.h"
+ #include "image/qpel.h"
+ #include "image/postprocessing.h"
++#if defined(FF_XVID_GLUE) && !defined(FF_XVID_NO_FAST)
++#include "ff_xvid_fast.h"
++#endif
+ 
+ #if defined(_DEBUG)
+ unsigned int xvid_debug = 0; /* xvid debug mask */
+@@ -272,6 +275,19 @@
+ 	interpolate8x8_avg2 = interpolate8x8_avg2_c;
+ 	interpolate8x8_avg4 = interpolate8x8_avg4_c;
+ 
++#if defined(FF_XVID_GLUE) && !defined(FF_XVID_NO_FAST)
++	/* FastForward: longword/table versions of the hottest helpers
++	   (68k-tuned; the Wasm kernel defines FF_XVID_NO_FAST). */
++	ff_xvid_fast_init();
++	idct               = ff_idct;
++	transfer8x8_copy   = ff_transfer8x8_copy;
++	transfer_16to8copy = ff_transfer_16to8copy;
++	transfer_16to8add  = ff_transfer_16to8add;
++	interpolate8x8_halfpel_h  = ff_interpolate8x8_halfpel_h;
++	interpolate8x8_halfpel_v  = ff_interpolate8x8_halfpel_v;
++	interpolate8x8_halfpel_hv = ff_interpolate8x8_halfpel_hv;
++#endif
++
+ 	/* postprocessing */
+ 	image_brightness = image_brightness_c;
+ 
+@@ -690,7 +706,11 @@
+ 	info->cpu_flags = detect_cpu_flags();
+ 	info->num_threads = 0;
+ 
+-#if defined(_WIN32)
++#if defined(FF_XVID_GLUE)
++
++  info->num_threads = 1;
++
++#elif defined(_WIN32)
+ 
+   {
+ 	SYSTEM_INFO siSysInfo;
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md xvid/xvid.h xvid/xvid.h
+--- xvid/xvid.h	2026-12-22 18:52:03
++++ xvid/xvid.h	2026-12-20 18:18:05
+@@ -249,6 +249,9 @@
+ #define XVID_LOWDELAY      (1<<0) /* lowdelay mode  */
+ #define XVID_DISCONTINUITY (1<<1) /* indicates break in stream */
+ #define XVID_DEBLOCKY      (1<<2) /* perform luma deblocking */
++/* FastForward: skip B-VOPs (consume them, report XVID_FF_TYPE_SKIPPED) */
++#define XVID_FF_SKIPB      (1<<29)
++#define XVID_FF_TYPE_SKIPPED 16
+ #define XVID_DEBLOCKUV     (1<<3) /* perform chroma deblocking */
+ #define XVID_FILMEFFECT    (1<<4) /* adds film grain */
+ #define XVID_DERINGUV      (1<<5) /* perform chroma deringing, requires deblocking to work */

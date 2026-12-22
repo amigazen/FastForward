@@ -1,0 +1,10 @@
+GNU GENERAL PUBLIC LICENSE Version 2, June 1991
+
+The a52.codec and aac.codec plugins in this directory are licensed
+under the GPLv2. See the source headers and vendored liba52 / libfaad2
+trees for full license texts.
+
+These plugins are NOT built by the default Source/plugins/smakefile
+target. Build them explicitly from this directory:
+
+  smake -f smakefile gpl_plugins

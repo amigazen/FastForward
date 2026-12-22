@@ -1,0 +1,122 @@
+# plugins-gpl/wasm/Makefile.host - build the GPL WARP Wasm kernels
+#
+#     make -f Makefile.host [aac|m4v|all] WARP=/path/to/WARP
+#
+# Same toolchain and flags as Source/wasm/Makefile.host (clang with the
+# WebAssembly target, wasm-ld, python3 for warpbind). Usually run on the
+# Linux build host by Source/tools/build-wasm-on-linux.sh, which copies
+# the result back:
+#
+#     aac.wasm   FAAD2 AAC decoder, for plugins-gpl/wasm/aac.codec
+#     m4v.wasm   xvidcore MPEG-4 ASP decoder, for
+#                plugins-gpl/wasm/mpeg4video.codec
+#
+# plugins-gpl/smakefile then embeds them with vasm incbin
+# (plugins-gpl/ff_aac_wasm.s, ff_m4v_wasm.s) and links wasm/aac.codec
+# and wasm/mpeg4video.codec.
+#
+# The kernel is FAAD2 (plugins-gpl/faad2, the objects of FAAD2_OBJS in
+# plugins-gpl/smakefile less the empty drm_dec.c) built with
+# FF_FAAD_GLUE, which selects the same configuration as on the Amiga:
+# FIXED_POINT (no floating point, no libm), FF_NO_INT64 and NDEBUG. With
+# it come FastForward's decoder front end (ff_aacdec_core.h, shared with
+# the native ff_aacdec.c), the shared runtime (Source/wasm/rt: heap) and
+# libc shims (Source/wasm/shim), and WARP's kernel/warpkernel.c.
+
+CLANG    ?= clang
+WARP     ?= ../../../../github/WARP
+WARPBIND ?= $(WARP)/tools/warpbind
+FFWASM   ?= ../../wasm
+GPLDIR   ?= ..
+FAADDIR  ?= $(GPLDIR)/faad2
+XVIDDIR  ?= $(GPLDIR)/xvid
+
+WASMFLAGS = --target=wasm32 -mcpu=mvp -msign-ext -O2 \
+            -ffreestanding -nostdlib -fno-builtin-malloc -fno-builtin-free \
+            -I$(FFWASM)/shim -I$(FFWASM)/rt -I$(WARP)/kernel \
+            -Wno-unused-parameter
+
+# 256 KB of Wasm stack: FAAD2 keeps up to ~90 KB of work arrays on the
+# stack with SBR and PS (the 68k build swaps to a private 96 KB stack).
+LDFLAGS = -Wl,--no-entry -Wl,--strip-all -Wl,--allow-undefined \
+          -Wl,-z,stack-size=262144
+
+# ---- aac: FAAD2 2.7, fixed point
+
+AACFLAGS = -std=gnu99 -DFF_FAAD_GLUE -I$(GPLDIR) -I$(FAADDIR) -Wno-everything
+
+AACSRC = \
+	bits.c cfft.c common.c decoder.c drc.c error.c ff_faad_glue.c \
+	ff_int64.c filtbank.c hcr.c huffman.c ic_predict.c is.c lt_predict.c \
+	mdct.c mp4.c ms.c output.c pns.c ps_dec.c ps_syntax.c pulse.c rvlc.c \
+	sbr_dct.c sbr_dec.c sbr_e_nf.c sbr_fbt.c sbr_hfadj.c sbr_hfgen.c \
+	sbr_huff.c sbr_qmf.c sbr_syntax.c sbr_tf_grid.c specrec.c ssr.c \
+	ssr_fb.c ssr_ipqf.c syntax.c tns.c
+
+all: aac m4v
+
+aac: aac.wasm
+
+aac.wasm: aac/aac_kernel.c $(FFWASM)/rt/ffw_rt.c $(FFWASM)/rt/ffw_rt.h \
+          $(FFWASM)/shim/*.h $(GPLDIR)/ff_aac_kabi.h $(GPLDIR)/ff_aacdec_core.h \
+          $(addprefix $(FAADDIR)/,$(AACSRC)) $(FAADDIR)/*.h \
+          $(WARP)/kernel/warpkernel.c $(WARP)/kernel/warpkernel.h
+	mkdir -p obj/aac
+	$(CLANG) $(WASMFLAGS) -std=gnu99 -c $(FFWASM)/rt/ffw_rt.c -o obj/ffw_rt.o
+	$(CLANG) $(WASMFLAGS) -std=gnu99 -c $(WARP)/kernel/warpkernel.c -o obj/warpkernel.o
+	$(CLANG) $(WASMFLAGS) $(AACFLAGS) -c aac/aac_kernel.c -o obj/aac/aac_kernel.o
+	for f in $(AACSRC); do \
+	    $(CLANG) $(WASMFLAGS) $(AACFLAGS) -c $(FAADDIR)/$$f \
+	        -o obj/aac/$$(basename $$f .c).o || exit 1; \
+	done
+	$(CLANG) --target=wasm32 -nostdlib $(LDFLAGS) -o $@ \
+	    obj/aac/*.o obj/ffw_rt.o obj/warpkernel.o
+	$(WARPBIND) --check $@
+
+# ---- m4v: xvidcore 1.2.2, MPEG-4 Part 2 (ASP) video
+#
+# The objects of XVID_OBJS in plugins-gpl/smakefile less ff_xvid_fast.c:
+# FF_XVID_GLUE as on the Amiga (no C runtime, one thread, generic C),
+# FF_XVID_NO_FAST to keep xvid's own C block helpers instead of the
+# 68k-tuned ones (bit-exact either way), little-endian with BSWAP, and
+# 32-bit pointers. m4v/ comes first on the include path for its empty
+# time.h and math.h (nothing in them is used). xvid's pictures are on
+# the heap; the 256 KB Wasm stack is far more than it needs.
+
+M4VFLAGS = -std=gnu99 -DFF_XVID_GLUE -DFF_XVID_NO_FAST -DARCH_IS_GENERIC \
+           -DARCH_IS_32BIT -DNDEBUG -Im4v -I$(GPLDIR) -I$(XVIDDIR) \
+           -Wno-everything
+
+M4VSRC = \
+	xvid.c decoder.c bitstream/bitstream.c bitstream/mbcoding.c \
+	bitstream/cbp.c dct/idct.c dct/simple_idct.c dct/fdct.c image/image.c \
+	image/colorspace.c image/interpolate8x8.c image/qpel.c image/reduced.c \
+	image/postprocessing.c image/font.c motion/gmc.c motion/motion_comp.c \
+	motion/sad.c prediction/mbprediction.c quant/quant_h263.c \
+	quant/quant_mpeg.c quant/quant_matrix.c utils/mbtransquant.c \
+	utils/mem_align.c utils/mem_transfer.c utils/emms.c utils/timer.c \
+	ff_xvid_glue.c ff_xvid_stubs.c
+
+m4v: m4v.wasm
+
+m4v.wasm: m4v/m4v_kernel.c m4v/time.h m4v/math.h $(FFWASM)/rt/ffw_rt.c \
+          $(FFWASM)/rt/ffw_rt.h $(FFWASM)/shim/*.h $(GPLDIR)/ff_m4v_kabi.h \
+          $(GPLDIR)/ff_m4vdec_core.h $(addprefix $(XVIDDIR)/,$(M4VSRC)) \
+          $(XVIDDIR)/*.h $(XVIDDIR)/*/*.h \
+          $(WARP)/kernel/warpkernel.c $(WARP)/kernel/warpkernel.h
+	mkdir -p obj/m4v
+	$(CLANG) $(WASMFLAGS) -std=gnu99 -c $(FFWASM)/rt/ffw_rt.c -o obj/ffw_rt.o
+	$(CLANG) $(WASMFLAGS) -std=gnu99 -c $(WARP)/kernel/warpkernel.c -o obj/warpkernel.o
+	$(CLANG) $(WASMFLAGS) $(M4VFLAGS) -c m4v/m4v_kernel.c -o obj/m4v/m4v_kernel.o
+	for f in $(M4VSRC); do \
+	    $(CLANG) $(WASMFLAGS) $(M4VFLAGS) -c $(XVIDDIR)/$$f \
+	        -o obj/m4v/x_$$(echo $$f | tr / _ | sed 's/\.c$$//').o || exit 1; \
+	done
+	$(CLANG) --target=wasm32 -nostdlib $(LDFLAGS) -o $@ \
+	    obj/m4v/*.o obj/ffw_rt.o obj/warpkernel.o
+	$(WARPBIND) --check $@
+
+clean:
+	rm -rf obj aac.wasm m4v.wasm
+
+.PHONY: all aac m4v clean
