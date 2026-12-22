@@ -1,0 +1,36 @@
+#
+# Source/examine/smakefile - Examine media inspector
+#
+# A Shell tool that reports container / stream / codec / metadata
+# information for a media file via fastforward.library, including which
+# installed plugins a player would bind for playback. Built after the
+# engine because it links against the fastforward.library produced by
+# Source/library/.
+#
+# Amiga path conventions:
+#   /          one level up
+#   foo        relative to current dir (no leading ./ on Amiga)
+#
+
+CC      = sc
+LD      = slink
+INCDIR  = /include
+CFLAGS  = nostackcheck strmerge ignore=315 INCLUDEDIR $(INCDIR)
+
+LIB     = /library/fastforward.library
+TARGET  = Examine
+
+all: $(TARGET)
+
+$(TARGET): examine.o $(LIB)
+	$(LD) LIB:c.o examine.o TO $@ LIB LIB:sc.lib LIB:amiga.lib SC SD ND
+
+examine.o: examine.c
+	$(CC) $(CFLAGS) OBJECTNAME $@ examine.c
+
+install:
+	Copy $(TARGET) //SYS/Utilities/
+
+clean:
+	delete force quiet examine.o
+	delete force quiet $(TARGET)

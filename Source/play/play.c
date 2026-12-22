@@ -17,15 +17,17 @@
  *   - main() distinguishes Workbench (argc == 0, argv is WBStartup)
  *     from Shell launch and dispatches accordingly.
  *   - On Shell launch, ReadArgs(template, opts, NULL) parses
- *     "FILE,DEBUG/S" against the standard CLI input. FILE is the
- *     optional media path, DEBUG/S enables a runtime verbose trace
- *     emitted via PlayLogDebug() / inline `if (PlayDebug) Printf(...)`
- *     in syslog style: "<LEVEL> Play: <message>".
+ *     "FILE,DEBUG/S,NOPLAY/S,STATS=STATISTICS/S,TRACE/S". FILE is the
+ *     optional media path; DEBUG/S (TRACE/S: more detail) makes the
+ *     engine, its plugins and Play itself log to the shell in the
+ *     FastForward log format (Docs/LOGGING.md). Play prints nothing
+ *     else: failures the user must see go to a requester or the
+ *     status row.
  *   - PlayOpenLibs / PlayCloseLibs handle Intuition / Graphics / ASL
  *     / FastForward; DOSBase is owned by the C runtime, never by us.
  *   - PlayOpenWindow puts up an Intuition window with a Project /
  *     Transport menu (Open, Quit, Play, Pause, Stop, Rewind,
- *     Fast forward, Reverse). The window's RastPort and BitMap are
+ *     Fast forward, Rewind). The window's RastPort and BitMap are
  *     handed to the movie via FFMT_Window / FFMT_RastPort /
  *     FFMT_BitMap so any future video sink has a render target;
  *     audio-only streams ignore those tags.
@@ -39,7 +41,8 @@
  *     Play                          (CLI - opens ASL requester)
  *     Play foo.wav                  (CLI - direct, positional)
  *     Play FILE foo.wav             (CLI - direct, with template name)
- *     Play foo.wav DEBUG            (CLI - verbose trace)
+ *     Play foo.wav DEBUG            (CLI - debug log to the shell)
+ *     Play foo.wav TRACE            (CLI - debug log + per-buffer detail)
  *     Workbench: drop icon on tool  (project paths picked up from WB)
  */
 
@@ -48,6 +51,7 @@
  * stats formatter (PlayInspectorRefresh). TODO: can be replaced with VSNPrintF()
  */
 #include <stdio.h>
+#include <string.h>
 
 #include <exec/types.h>
 #include <exec/execbase.h>
@@ -64,8 +68,10 @@
 
 #include <graphics/gfx.h>
 #include <graphics/rastport.h>
+#include <graphics/text.h>
 
 #include <libraries/asl.h>
+#include <libraries/gadtools.h>
 
 /*
  * tapedeck.gadget (V47 in OS 3.2, V39 minimum to open) provides the
@@ -83,6 +89,7 @@
 #include <proto/intuition.h>
 #include <proto/graphics.h>
 #include <proto/asl.h>
+#include <proto/gadtools.h>
 
 #include <libraries/fastforward.h>
 #include <fastforward/ff_string.h>
@@ -98,8 +105,11 @@ struct IntuitionBase  *IntuitionBase = NULL;
 struct GfxBase        *GfxBase = NULL;
 struct Library        *AslBase = NULL;
 struct Library        *TapeDeckBase = NULL;
+struct Library        *GadToolsBase = NULL;
 struct Library        *FastForwardBase = NULL;
 static LONG            PlayDebug = FALSE;
+/* SetFFLogLevel() value when PlayDebug: FFLOG_DEBUG, or FFLOG_TRACE. */
+static ULONG           PlayLogLevel = FFLOG_DEBUG;
 static LONG            PlayNoPlay = FALSE;
 /*
  * When TRUE, PlayFromPath opens the Inspector window immediately after
@@ -110,57 +120,68 @@ static LONG            PlayStartWithInspector = FALSE;
 
 
 /* ------------------------------------------------------------------ */
-/* Syslog-style log helpers                                            */
+/* Diagnostics                                                          */
 /*                                                                      */
-/* Output format mimics RFC 3164 / classic BSD syslog rendering, just */
-/* without the timestamp/host fields (we run on a single machine):    */
-/*                                                                      */
-/*   <LEVEL> <component>: <message>                                   */
-/*                                                                      */
-/* Examples:                                                            */
-/*                                                                      */
-/*   DEBUG Play: opened intuition.library base=12345                  */
-/*   INFO  Play: tracks=2                                              */
-/*   WARN  Play: no asl.library, file requester disabled              */
-/*   ERROR Play: cannot open intuition.library v37                    */
-/*                                                                      */
-/* The helpers use the standard Amiga vararg trick (passing the args  */
-/* array as &fmt+1) so they work under SAS/C without pulling in       */
-/* stdarg.h. DEBUG output is gated by the runtime PlayDebug flag.     */
+/* Every line goes through fastforward.library's log (VLogFF, component */
+/* "play"): the engine's format and threshold, so Play's lines sit in   */
+/* the same stream as the engine's and the plugins'. Nothing is printed */
+/* unless DEBUG/S or TRACE/S (tool types DEBUG / TRACE) raised the log  */
+/* level; what the user must see goes to the status row or a requester */
+/* (PlayFatal). Lines raised before fastforward.library is open are     */
+/* dropped. The helpers use the Amiga vararg idiom (&fmt + 1).          */
 /* ------------------------------------------------------------------ */
 static void
-PlayLogDebug(CONST_STRPTR fmt, ...)
+PlayLogV(ULONG level, CONST_STRPTR fmt, APTR args)
 {
-    if (PlayDebug == FALSE) {
-        return;
+    if (FastForwardBase != NULL) {
+        VLogFF(level, (CONST_STRPTR)"play", fmt, args);
     }
-    Printf((STRPTR)"DEBUG Play: ");
-    VPrintf((STRPTR)fmt, (LONG *)((&fmt) + 1));
-    Printf((STRPTR)"\n");
 }
 
 static void
-PlayLogInfo(CONST_STRPTR fmt, ...)
+PlayLogTrace(CONST_STRPTR fmt, ...)
 {
-    Printf((STRPTR)"INFO  Play: ");
-    VPrintf((STRPTR)fmt, (LONG *)((&fmt) + 1));
-    Printf((STRPTR)"\n");
+    PlayLogV(FFLOG_TRACE, fmt, (APTR)((&fmt) + 1));
+}
+
+static void
+PlayLogDebug(CONST_STRPTR fmt, ...)
+{
+    PlayLogV(FFLOG_DEBUG, fmt, (APTR)((&fmt) + 1));
 }
 
 static void
 PlayLogWarn(CONST_STRPTR fmt, ...)
 {
-    Printf((STRPTR)"WARN  Play: ");
-    VPrintf((STRPTR)fmt, (LONG *)((&fmt) + 1));
-    Printf((STRPTR)"\n");
+    PlayLogV(FFLOG_WARN, fmt, (APTR)((&fmt) + 1));
 }
 
 static void
 PlayLogError(CONST_STRPTR fmt, ...)
 {
-    Printf((STRPTR)"ERROR Play: ");
-    VPrintf((STRPTR)fmt, (LONG *)((&fmt) + 1));
-    Printf((STRPTR)"\n");
+    PlayLogV(FFLOG_ERROR, fmt, (APTR)((&fmt) + 1));
+}
+
+/*
+ * A failure the user must see (startup cannot continue): requester, and
+ * the log. Without intuition.library the shell is the only channel.
+ */
+static void
+PlayFatal(CONST_STRPTR fmt, ...)
+{
+    struct EasyStruct es;
+
+    PlayLogV(FFLOG_ERROR, fmt, (APTR)((&fmt) + 1));
+    if (IntuitionBase != NULL) {
+        es.es_StructSize = sizeof(es);
+        es.es_Flags = 0;
+        es.es_Title = (UBYTE *)"Play";
+        es.es_TextFormat = (UBYTE *)fmt;
+        es.es_GadgetFormat = (UBYTE *)"OK";
+        EasyRequestArgs(NULL, &es, NULL, (APTR)((&fmt) + 1));
+    } else {
+        PutStr((STRPTR)"Play: cannot open intuition.library\n");
+    }
 }
 
 /*
@@ -168,40 +189,82 @@ PlayLogError(CONST_STRPTR fmt, ...)
  * any LVO that may have failed (OpenFFMovieA, ProbeFFMediaA, etc.).
  * Quiet if no error is pending.
  */
+/*
+ * The tape-deck slider and the inspector work in milliseconds (a ULONG
+ * covers ~49 days). The engine speaks struct FFTime microseconds.
+ */
+static ULONG
+PlayTimeToMs(const struct FFTime *t)
+{
+    struct FFTime ms;
+    if (FFTIME_IS_NONE(t) || FFTIME_IS_NEG(t)) {
+        return 0UL;
+    }
+    MulDivFFTime(&ms, t, 1UL, FF_USEC_PER_MSEC);
+    return FFTIME_USEC_SAT(&ms);
+}
+
+static void
+PlayMsToTime(struct FFTime *t, ULONG ms)
+{
+    struct FFTime u;
+    FFTIME_SET_USEC(&u, ms);
+    MulDivFFTime(t, &u, FF_USEC_PER_MSEC, 1UL);
+}
+
 static void
 PlayDumpLastError(CONST_STRPTR where)
 {
     struct FFErrorInfo info;
     LONG rc;
 
+    info.ei_StructSize = sizeof(info);
     info.ei_Code = 0;
     info.ei_Subsystem = 0;
     info.ei_Operation = 0;
     info.ei_Component = NULL;
     info.ei_Function = NULL;
-    info.ei_Message[0] = '\0';
+    info.ei_Message.fs_Data = NULL;
+    info.ei_Message.fs_Length = 0;
 
     rc = GetFFLastError(&info);
     if (rc == 0 && info.ei_Code == 0) {
-        Printf((STRPTR)"ERROR Play: %s: no structured error pending\n",
-            (LONG)where);
+        PlayLogError("%s: no structured error pending", (LONG)where);
         return;
     }
-
-    Printf((STRPTR)"ERROR Play: %s: code=%ld component=%s function=%s\n",
+    PlayLogError("%s: code=%ld component=%s function=%s msg=%s",
         (LONG)where,
         info.ei_Code,
         info.ei_Component != NULL ? (LONG)info.ei_Component : (LONG)"",
-        info.ei_Function != NULL ? (LONG)info.ei_Function : (LONG)"");
-    if (info.ei_Message[0] != '\0') {
-        Printf((STRPTR)"ERROR Play: %s: msg: %s\n",
-            (LONG)where, (LONG)info.ei_Message);
-    }
+        info.ei_Function != NULL ? (LONG)info.ei_Function : (LONG)"",
+        (info.ei_Message.fs_Data != NULL && info.ei_Message.fs_Length != 0) ?
+            (LONG)info.ei_Message.fs_Data : (LONG)"");
 }
 
 /* ------------------------------------------------------------------ */
 /* Application state                                                    */
 /* ------------------------------------------------------------------ */
+/*
+ * Stream panel: one text row under the tape deck with a toggle per
+ * track ("[x] Video 624x352") and the time code on the right. Every
+ * row above it (tape deck, status) is shifted up by this height.
+ */
+#define PLAY_PANEL_H     12L
+#define PLAY_MAX_TOGGLES 4
+/* Scrub bar (propgclass) on its own row above the tape deck. */
+#define PLAY_SCRUB_H     12L
+#define PLAY_SCRUB_GH    9L
+#define PLAY_SCRUB_ID    2
+/* Visualiser area for files without video. */
+#define PLAY_VIS_H       72L
+/*
+ * Subtitle band: two topaz lines between the video and the status row
+ * (reserved only when the movie has subtitles). Drawn by Play, not the
+ * video sink: overlaying in the sink would cost a C2P pass per frame.
+ */
+#define PLAY_SUB_H       22L
+#define PLAY_SUB_TEXT    160
+
 struct PlayApp {
     struct Window    *pa_Window;
     struct Menu      *pa_Menu;
@@ -227,6 +290,11 @@ struct PlayApp {
      */
     LONG              pa_LastSliderValue;
     /*
+     * Engine state last mirrored onto the tape-deck and status line by
+     * PlaySyncTransport(); PLAY_STATE_UNKNOWN forces the next sync.
+     */
+    ULONG             pa_LastState;
+    /*
      * Inspector ("stats for nerds") second window. Toggled via
      * Project / Inspector... from the menu strip. NULL when closed -
      * which is the default state - so the main loop can skip the
@@ -237,103 +305,115 @@ struct PlayApp {
      */
     struct Window    *pa_Inspector;
     ULONG             pa_InspectorSigMask;
+    /* Stream panel hit boxes (x range on the panel row) and tracks. */
+    struct FFTrack   *pa_ToggleTrack[PLAY_MAX_TOGGLES];
+    WORD              pa_ToggleX0[PLAY_MAX_TOGGLES];
+    WORD              pa_ToggleX1[PLAY_MAX_TOGGLES];
+    ULONG             pa_ToggleCount;
+    ULONG             pa_PanelSecond;   /* last drawn position, seconds */
+    /*
+     * Scrub bar: a horizontal propgclass slider in seconds (tapedeck
+     * .gadget in this mode has no slider of its own). Seeks on release;
+     * while dragging, the panel time code previews the knob position.
+     */
+    APTR              pa_Scrub;
+    ULONG             pa_ScrubTotal;    /* slider range, seconds (0: off) */
+    ULONG             pa_ScrubTop;      /* last value pushed to the knob */
+    LONG              pa_ScrubPreview;  /* knob seconds while dragging, -1 */
+    APTR              pa_VisualInfo;    /* gadtools menus */
+    UBYTE             pa_Loop;          /* Playback / Loop */
+    UBYTE             pa_HasSubs;       /* movie has a subtitle source */
+    UBYTE             pa_SubsOn;        /* Video / Subtitles */
+    UBYTE             pa_SubShown[PLAY_SUB_TEXT]; /* text on screen now */
     UBYTE             pa_Path[256];
     UBYTE             pa_Drawer[256];
     UBYTE             pa_File[108];
+    UBYTE             pa_ScrTitle[200]; /* screen title bar */
 };
 
 /* ------------------------------------------------------------------ */
-/* Menu layout                                                          */
-/*                                                                      */
-/* Two menus: Project (Open / Quit) and Transport (Play / Pause / Stop  */
-/* / Rewind / Fast forward / Reverse). The dispatcher picks them up by  */
-/* (MENUNUM, ITEMNUM) from IDCMP code, since classic Intuition          */
-/* MenuItem has no UserData field and we deliberately avoid pulling in  */
-/* GadTools just to layout six items.                                   */
+/* Menu layout: gadtools NewMenus (see PlayNewMenu below).             */
 /* ------------------------------------------------------------------ */
-#define MENU_PROJECT     0
-#define MENU_TRANSPORT   1
+/* Window width for audio-only files (matches the startup window). */
+#define PLAY_AUDIO_WIDTH 360L
 
-#define ITEM_OPEN        0
-#define ITEM_INSPECT     1
-#define ITEM_QUIT        2
 
-#define ITEM_PLAY        0
-#define ITEM_PAUSE       1
-#define ITEM_STOP        2
-#define ITEM_REWIND      3
-#define ITEM_FFWD        4
-#define ITEM_REVERSE     5
-
-static struct IntuiText IT_Open    = { 0,1,JAM2,0,1,NULL,(UBYTE *)"Open...",     NULL };
-static struct IntuiText IT_Inspect = { 0,1,JAM2,0,1,NULL,(UBYTE *)"Inspector...",NULL };
-static struct IntuiText IT_Quit    = { 0,1,JAM2,0,1,NULL,(UBYTE *)"Quit",        NULL };
-static struct IntuiText IT_Play    = { 0,1,JAM2,0,1,NULL,(UBYTE *)"Play",        NULL };
-static struct IntuiText IT_Pause   = { 0,1,JAM2,0,1,NULL,(UBYTE *)"Pause",       NULL };
-static struct IntuiText IT_Stop    = { 0,1,JAM2,0,1,NULL,(UBYTE *)"Stop",        NULL };
-static struct IntuiText IT_Rewind  = { 0,1,JAM2,0,1,NULL,(UBYTE *)"Rewind",      NULL };
-static struct IntuiText IT_Ffwd    = { 0,1,JAM2,0,1,NULL,(UBYTE *)"Fast forward",NULL };
-static struct IntuiText IT_Reverse = { 0,1,JAM2,0,1,NULL,(UBYTE *)"Reverse",     NULL };
 
 /*
- * Ordering follows ITEM_* above so MENUNUM/ITEMNUM dispatch lines up.
- * Each item's NextSelect is MENUNULL because we are not using
- * multi-select chaining.
+ * Menus are built with gadtools (NewLook, keyboard shortcuts, check
+ * marks). Each item's user data is a PLAY_CMD_* code; menu picks, keys
+ * and the tape deck all go through PlayDoCommand().
  */
-static struct MenuItem MI_Reverse = {
-    NULL, 0,72,160,10,
-    ITEMTEXT|ITEMENABLED|HIGHCOMP, 0,
-    (APTR)&IT_Reverse, NULL, 0, NULL, MENUNULL
-};
-static struct MenuItem MI_Ffwd = {
-    &MI_Reverse, 0,60,160,10,
-    ITEMTEXT|ITEMENABLED|HIGHCOMP, 0,
-    (APTR)&IT_Ffwd, NULL, 0, NULL, MENUNULL
-};
-static struct MenuItem MI_Rewind = {
-    &MI_Ffwd, 0,48,160,10,
-    ITEMTEXT|ITEMENABLED|HIGHCOMP, 0,
-    (APTR)&IT_Rewind, NULL, 0, NULL, MENUNULL
-};
-static struct MenuItem MI_Stop = {
-    &MI_Rewind, 0,36,160,10,
-    ITEMTEXT|ITEMENABLED|HIGHCOMP, 0,
-    (APTR)&IT_Stop, NULL, 0, NULL, MENUNULL
-};
-static struct MenuItem MI_Pause = {
-    &MI_Stop, 0,24,160,10,
-    ITEMTEXT|ITEMENABLED|HIGHCOMP, 0,
-    (APTR)&IT_Pause, NULL, 0, NULL, MENUNULL
-};
-static struct MenuItem MI_Play = {
-    &MI_Pause, 0,12,160,10,
-    ITEMTEXT|ITEMENABLED|HIGHCOMP, 0,
-    (APTR)&IT_Play, NULL, 0, NULL, MENUNULL
-};
+#define PLAY_CMD_OPEN      1
+#define PLAY_CMD_CLOSE     2
+#define PLAY_CMD_INFO      3
+#define PLAY_CMD_ABOUT     4
+#define PLAY_CMD_QUIT      5
+#define PLAY_CMD_PLAYPAUSE 10
+#define PLAY_CMD_STOP      11
+#define PLAY_CMD_START     12
+#define PLAY_CMD_BACK10    13
+#define PLAY_CMD_FWD10     14
+#define PLAY_CMD_BACK60    15
+#define PLAY_CMD_FWD60     16
+#define PLAY_CMD_LOOP      17
+#define PLAY_CMD_FFWD      18
+#define PLAY_CMD_REVERSE   19
+#define PLAY_CMD_MUTE      20
+#define PLAY_CMD_VIDEO     21
+#define PLAY_CMD_SUBS      22
 
-static struct MenuItem MI_Quit = {
-    NULL, 0,24,160,10,
-    ITEMTEXT|ITEMENABLED|HIGHCOMP, 0,
-    (APTR)&IT_Quit, NULL, 0, NULL, MENUNULL
-};
-static struct MenuItem MI_Inspect = {
-    &MI_Quit, 0,12,160,10,
-    ITEMTEXT|ITEMENABLED|HIGHCOMP, 0,
-    (APTR)&IT_Inspect, NULL, 0, NULL, MENUNULL
-};
-static struct MenuItem MI_Open = {
-    &MI_Inspect, 0,0,160,10,
-    ITEMTEXT|ITEMENABLED|HIGHCOMP, 0,
-    (APTR)&IT_Open, NULL, 0, NULL, MENUNULL
-};
+static struct NewMenu PlayNewMenu[] = {
+    { NM_TITLE, (STRPTR)"Project",            NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Open...",            (STRPTR)"O", 0, 0,
+        (APTR)PLAY_CMD_OPEN },
+    { NM_ITEM,  (STRPTR)"Close",              (STRPTR)"K", 0, 0,
+        (APTR)PLAY_CMD_CLOSE },
+    { NM_ITEM,  NM_BARLABEL,                  NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Media Information...", (STRPTR)"I", 0, 0,
+        (APTR)PLAY_CMD_INFO },
+    { NM_ITEM,  (STRPTR)"About...",           NULL, 0, 0,
+        (APTR)PLAY_CMD_ABOUT },
+    { NM_ITEM,  NM_BARLABEL,                  NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Quit",               (STRPTR)"Q", 0, 0,
+        (APTR)PLAY_CMD_QUIT },
 
-static struct Menu M_Transport = {
-    NULL, 70,0,80,0,
-    MENUENABLED, (BYTE *)"Transport", &MI_Play
-};
-static struct Menu M_Project = {
-    &M_Transport, 0,0,70,0,
-    MENUENABLED, (BYTE *)"Project", &MI_Open
+    { NM_TITLE, (STRPTR)"Playback",           NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Play / Pause",       (STRPTR)"P", 0, 0,
+        (APTR)PLAY_CMD_PLAYPAUSE },
+    { NM_ITEM,  (STRPTR)"Stop",               (STRPTR)"S", 0, 0,
+        (APTR)PLAY_CMD_STOP },
+    { NM_ITEM,  NM_BARLABEL,                  NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Go to Start",        (STRPTR)"A", 0, 0,
+        (APTR)PLAY_CMD_START },
+    { NM_ITEM,  (STRPTR)"Back 10 s",          (STRPTR)"[", 0, 0,
+        (APTR)PLAY_CMD_BACK10 },
+    { NM_ITEM,  (STRPTR)"Forward 10 s",       (STRPTR)"]", 0, 0,
+        (APTR)PLAY_CMD_FWD10 },
+    { NM_ITEM,  (STRPTR)"Back 1 min",         (STRPTR)"{", 0, 0,
+        (APTR)PLAY_CMD_BACK60 },
+    { NM_ITEM,  (STRPTR)"Forward 1 min",      (STRPTR)"}", 0, 0,
+        (APTR)PLAY_CMD_FWD60 },
+    { NM_ITEM,  NM_BARLABEL,                  NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Fast Forward",       NULL, 0, 0,
+        (APTR)PLAY_CMD_FFWD },
+    { NM_ITEM,  (STRPTR)"Rewind",             NULL, 0, 0,
+        (APTR)PLAY_CMD_REVERSE },
+    { NM_ITEM,  NM_BARLABEL,                  NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Loop",               (STRPTR)"L",
+        CHECKIT | MENUTOGGLE, 0, (APTR)PLAY_CMD_LOOP },
+
+    { NM_TITLE, (STRPTR)"Audio",              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Mute",               (STRPTR)"M",
+        CHECKIT | MENUTOGGLE, 0, (APTR)PLAY_CMD_MUTE },
+
+    { NM_TITLE, (STRPTR)"Video",              NULL, 0, 0, NULL },
+    { NM_ITEM,  (STRPTR)"Show Video",         (STRPTR)"V",
+        CHECKIT | MENUTOGGLE | CHECKED, 0, (APTR)PLAY_CMD_VIDEO },
+    { NM_ITEM,  (STRPTR)"Subtitles",          (STRPTR)"T",
+        CHECKIT | MENUTOGGLE | CHECKED, 0, (APTR)PLAY_CMD_SUBS },
+
+    { NM_END,   NULL,                         NULL, 0, 0, NULL }
 };
 
 /* ------------------------------------------------------------------ */
@@ -346,10 +426,22 @@ static void  PlayCloseWindow(struct PlayApp *app);
 static LONG  PlayPickFile(struct PlayApp *app);
 static LONG  PlayOpenMovie(struct PlayApp *app, CONST_STRPTR path);
 static void  PlayCloseMovie(struct PlayApp *app);
+static void  PlaySetScreenTitle(struct PlayApp *app);
 static LONG  PlayResizeWindowForVideo(struct PlayApp *app);
 static void  PlayRebuildTapeDeckAfterResize(struct PlayApp *app);
 static void  PlayDescribeTracks(struct FFMovie *movie);
 static void  PlayDrawStatus(struct PlayApp *app, CONST_STRPTR text);
+static void  PlayDrawPanel(struct PlayApp *app, BOOL force);
+static void  PlayPanelClick(struct PlayApp *app, WORD mx, WORD my);
+static void  PlayDrawSubs(struct PlayApp *app, BOOL force);
+static void  PlayScrubCreate(struct PlayApp *app);
+static ULONG PlayDoCommand(struct PlayApp *app, ULONG cmd);
+static void  PlaySyncMenuChecks(struct PlayApp *app);
+static void  PlayScrubDispose(struct PlayApp *app);
+static void  PlayScrubSetup(struct PlayApp *app);
+static void  PlayScrubRefresh(struct PlayApp *app);
+static void  PlayScrubDrag(struct PlayApp *app);
+static void  PlayScrubRelease(struct PlayApp *app);
 static ULONG PlayHandleIDCMP(struct PlayApp *app);
 static void  PlayPumpEvents(struct PlayApp *app);
 static LONG  PlayMainLoop(struct PlayApp *app);
@@ -364,6 +456,9 @@ static void  PlayTapeDeckHandleEvent(struct PlayApp *app,
                                      struct IntuiMessage *im);
 static void  PlayTapeDeckHandleScrub(struct PlayApp *app);
 static void  PlayTapeDeckRefreshFromMovie(struct PlayApp *app);
+static void  PlaySyncTransport(struct PlayApp *app);
+
+#define PLAY_STATE_UNKNOWN 0xFFFFFFFFUL
 
 static LONG  PlayInspectorOpen(struct PlayApp *app);
 static void  PlayInspectorClose(struct PlayApp *app);
@@ -379,22 +474,22 @@ PlayOpenLibs(void)
     IntuitionBase = (struct IntuitionBase *)
         OpenLibrary((STRPTR)"intuition.library", 37UL);
     if (IntuitionBase == NULL) {
-        PlayLogError("cannot open intuition.library v37");
+        PlayFatal("cannot open intuition.library v37");
         return RETURN_FAIL;
     }
     if (PlayDebug) {
-        Printf("DEBUG Play: opened intuition.library base=%lx\n",
+        PlayLogTrace("opened intuition.library base=%lx",
             (ULONG)IntuitionBase);
     }
 
     GfxBase = (struct GfxBase *)
         OpenLibrary((STRPTR)"graphics.library", 37UL);
     if (GfxBase == NULL) {
-        PlayLogError("cannot open graphics.library v37");
+        PlayFatal("cannot open graphics.library v37");
         return RETURN_FAIL;
     }
     if (PlayDebug) {
-        Printf("DEBUG Play: opened graphics.library base=%lx\n",
+        PlayLogTrace("opened graphics.library base=%lx",
             (ULONG)GfxBase);
     }
 
@@ -407,7 +502,7 @@ PlayOpenLibs(void)
         PlayLogWarn("no asl.library, file requester disabled");
     } else {
         if (PlayDebug) {
-            Printf("DEBUG Play: opened asl.library base=%lx\n",
+            PlayLogTrace("opened asl.library base=%lx",
                 (ULONG)AslBase);
         }
     }
@@ -421,24 +516,30 @@ PlayOpenLibs(void)
      * installations too. The library is optional - if it cannot be
      * opened we silently fall back to the existing Transport menu.
      */
+    GadToolsBase = OpenLibrary((STRPTR)"gadtools.library", 37UL);
+    if (GadToolsBase == NULL) {
+        PlayFatal("cannot open gadtools.library v37");
+        return RETURN_FAIL;
+    }
+
     TapeDeckBase = OpenLibrary((STRPTR)"gadgets/tapedeck.gadget", 39UL);
     if (TapeDeckBase == NULL) {
         PlayLogWarn("no tapedeck.gadget v39, transport controls"
             " menu-only");
     } else {
         if (PlayDebug) {
-            Printf("DEBUG Play: opened tapedeck.gadget base=%lx\n",
+            PlayLogTrace("opened tapedeck.gadget base=%lx",
                 (ULONG)TapeDeckBase);
         }
     }
 
     FastForwardBase = FF_OpenLibrary(FF_API_VERSION);
     if (FastForwardBase == NULL) {
-        PlayLogError("cannot open %s v%ld", FASTFORWARDNAME, FF_API_VERSION);
+        PlayFatal("cannot open %s v%ld", FASTFORWARDNAME, FF_API_VERSION);
         return RETURN_FAIL;
     }
     if (PlayDebug) {
-        Printf("DEBUG Play: opened %s base=%lx api=%ld\n",
+        PlayLogTrace("opened %s base=%lx api=%ld",
             FASTFORWARDNAME, (ULONG)FastForwardBase,
             (ULONG)FF_API_VERSION);
     }
@@ -451,12 +552,12 @@ PlayOpenLibs(void)
      * at FFLOG_NONE and stays silent.
      */
     if (PlayDebug) {
-        SetFFLogLevel(FFLOG_DEBUG);
+        SetFFLogLevel(PlayLogLevel);
     }
 
-    PlayLogDebug("loading FastForward plugins");
+    PlayLogTrace("loading FastForward plugins");
     LoadFFPlugins(NULL);
-    PlayLogDebug("FastForward plugins loaded");
+    PlayLogTrace("FastForward plugins loaded");
     return RETURN_OK;
 }
 
@@ -464,12 +565,13 @@ static void
 PlayCloseLibs(void)
 {
     if (FastForwardBase != NULL) {
+        /*
+         * No UnloadFFPlugins(): the registry is shared by every client
+         * of the library (RePlay may be running), and the library frees
+         * the plugins itself when it is expunged.
+         */
         if (PlayDebug) {
-            Printf("DEBUG Play: unloading FastForward plugins\n");
-        }
-        UnloadFFPlugins();
-        if (PlayDebug) {
-            Printf("DEBUG Play: closing %s base=%lx\n",
+            PlayLogTrace("closing %s base=%lx",
                 FASTFORWARDNAME, (ULONG)FastForwardBase);
         }
         FF_CloseLibrary(FastForwardBase);
@@ -477,15 +579,19 @@ PlayCloseLibs(void)
     }
     if (TapeDeckBase != NULL) {
         if (PlayDebug) {
-            Printf("DEBUG Play: closing tapedeck.gadget base=%lx\n",
+            PlayLogTrace("closing tapedeck.gadget base=%lx",
                 (ULONG)TapeDeckBase);
         }
         CloseLibrary(TapeDeckBase);
         TapeDeckBase = NULL;
     }
+    if (GadToolsBase != NULL) {
+        CloseLibrary(GadToolsBase);
+        GadToolsBase = NULL;
+    }
     if (AslBase != NULL) {
         if (PlayDebug) {
-            Printf("DEBUG Play: closing asl.library base=%lx\n",
+            PlayLogTrace("closing asl.library base=%lx",
                 (ULONG)AslBase);
         }
         CloseLibrary(AslBase);
@@ -493,7 +599,7 @@ PlayCloseLibs(void)
     }
     if (GfxBase != NULL) {
         if (PlayDebug) {
-            Printf("DEBUG Play: closing graphics.library base=%lx\n",
+            PlayLogTrace("closing graphics.library base=%lx",
                 (ULONG)GfxBase);
         }
         CloseLibrary((struct Library *)GfxBase);
@@ -501,7 +607,7 @@ PlayCloseLibs(void)
     }
     if (IntuitionBase != NULL) {
         if (PlayDebug) {
-            Printf("DEBUG Play: closing intuition.library base=%lx\n",
+            PlayLogTrace("closing intuition.library base=%lx",
                 (ULONG)IntuitionBase);
         }
         CloseLibrary((struct Library *)IntuitionBase);
@@ -518,14 +624,14 @@ PlayOpenWindow(struct PlayApp *app)
     struct NewWindow nw;
 
     if (PlayDebug) {
-        Printf("DEBUG Play: opening window left=%ld top=%ld width=%ld height=%ld\n",
-            40UL, 40UL, 360UL, 115UL);
+        PlayLogTrace("opening window left=%ld top=%ld width=%ld height=%ld",
+            40UL, 40UL, 360UL, 115UL + (ULONG)PLAY_PANEL_H + (ULONG)PLAY_SCRUB_H);
     }
 
     nw.LeftEdge   = 40;
     nw.TopEdge    = 40;
     nw.Width      = 360;
-    nw.Height     = 115;
+    nw.Height     = (WORD)(115 + PLAY_PANEL_H + PLAY_SCRUB_H);
     nw.DetailPen  = 0;
     nw.BlockPen   = 1;
     /*
@@ -549,10 +655,12 @@ PlayOpenWindow(struct PlayApp *app)
     nw.IDCMPFlags = IDCMP_CLOSEWINDOW
                   | IDCMP_MENUPICK
                   | IDCMP_VANILLAKEY
+                  | IDCMP_RAWKEY         /* cursor keys seek */
                   | IDCMP_REFRESHWINDOW
                   | IDCMP_GADGETUP
                   | IDCMP_MOUSEMOVE
                   | IDCMP_INTUITICKS
+                  | IDCMP_MOUSEBUTTONS   /* stream panel toggles */
                   /*
                    * IDCMP_NEWSIZE drives the post-open "adapt window to
                    * video" path: PlayOpenMovie() queries the new movie's
@@ -576,31 +684,57 @@ PlayOpenWindow(struct PlayApp *app)
     nw.Screen      = NULL;
     nw.BitMap      = NULL;
     nw.MinWidth    = 240;
-    nw.MinHeight   = 80;
+    nw.MinHeight   = (WORD)(50 + PLAY_PANEL_H + PLAY_SCRUB_H);   /* compact audio-only layout */
     nw.MaxWidth    = 0;
     nw.MaxHeight   = 0;
     nw.Type        = WBENCHSCREEN;
 
-    app->pa_Window = OpenWindow(&nw);
+    {
+        struct TagItem wtags[2];
+
+        wtags[0].ti_Tag = WA_NewLookMenus;
+        wtags[0].ti_Data = TRUE;
+        wtags[1].ti_Tag = TAG_DONE;
+        wtags[1].ti_Data = 0;
+        app->pa_Window = OpenWindowTagList(&nw, wtags);
+    }
     if (app->pa_Window == NULL) {
-        PlayLogError("cannot open Intuition window");
+        PlayFatal("cannot open Intuition window");
         return RETURN_FAIL;
     }
+    PlaySetScreenTitle(app);
     if (PlayDebug) {
-        Printf("DEBUG Play: window opened window=%lx userport=%lx sigbit=%ld rport=%lx\n",
+        PlayLogTrace("window opened window=%lx userport=%lx sigbit=%ld rport=%lx",
             (ULONG)app->pa_Window,
             (ULONG)app->pa_Window->UserPort,
             (ULONG)app->pa_Window->UserPort->mp_SigBit,
             (ULONG)app->pa_Window->RPort);
     }
 
-    app->pa_Menu = &M_Project;
+    app->pa_VisualInfo = GetVisualInfoA(app->pa_Window->WScreen, NULL);
+    app->pa_Menu = CreateMenusA(PlayNewMenu, NULL);
+    if (app->pa_VisualInfo == NULL || app->pa_Menu == NULL) {
+        PlayFatal("cannot create menus");
+        return RETURN_FAIL;
+    }
+    {
+        struct TagItem ltags[2];
+
+        ltags[0].ti_Tag = GTMN_NewLookMenus;
+        ltags[0].ti_Data = TRUE;
+        ltags[1].ti_Tag = TAG_DONE;
+        ltags[1].ti_Data = 0;
+        if (!LayoutMenusA(app->pa_Menu, app->pa_VisualInfo, ltags)) {
+            PlayFatal("cannot lay out menus");
+            return RETURN_FAIL;
+        }
+    }
     if (SetMenuStrip(app->pa_Window, app->pa_Menu) == FALSE) {
-        PlayLogError("cannot attach menus");
+        PlayFatal("cannot attach menus");
         return RETURN_FAIL;
     }
     if (PlayDebug) {
-        Printf("DEBUG Play: menu strip attached menu=%lx\n",
+        PlayLogTrace("menu strip attached menu=%lx",
             (ULONG)app->pa_Menu);
     }
 
@@ -620,7 +754,7 @@ PlayCloseWindow(struct PlayApp *app)
 {
     if (app->pa_Window != NULL) {
         if (PlayDebug) {
-            Printf("DEBUG Play: closing window window=%lx\n",
+            PlayLogTrace("closing window window=%lx",
                 (ULONG)app->pa_Window);
         }
         /*
@@ -641,7 +775,12 @@ PlayCloseWindow(struct PlayApp *app)
         PlayTapeDeckDispose(app);
         if (app->pa_Menu != NULL) {
             ClearMenuStrip(app->pa_Window);
+            FreeMenus(app->pa_Menu);
             app->pa_Menu = NULL;
+        }
+        if (app->pa_VisualInfo != NULL) {
+            FreeVisualInfo(app->pa_VisualInfo);
+            app->pa_VisualInfo = NULL;
         }
         CloseWindow(app->pa_Window);
         app->pa_Window = NULL;
@@ -655,7 +794,7 @@ PlayDrawStatus(struct PlayApp *app, CONST_STRPTR text)
     LONG y;
 
     if (PlayDebug && text != NULL) {
-        Printf("DEBUG Play: status text '%s'\n", text);
+        PlayLogTrace("status text '%s'", text);
     }
 
     if (app->pa_Window == NULL || text == NULL) {
@@ -682,7 +821,8 @@ PlayDrawStatus(struct PlayApp *app, CONST_STRPTR text)
      * special-case, and a consistent "status near the controls" UX.
      */
     y = (LONG)app->pa_Window->Height
-        - (LONG)app->pa_Window->BorderBottom - 26L;
+        - (LONG)app->pa_Window->BorderBottom - 26L - PLAY_PANEL_H
+        - PLAY_SCRUB_H;
 
     SetAPen(rp, 0);
     RectFill(rp,
@@ -697,6 +837,765 @@ PlayDrawStatus(struct PlayApp *app, CONST_STRPTR text)
 }
 
 /* ------------------------------------------------------------------ */
+/* Stream panel                                                         */
+/* ------------------------------------------------------------------ */
+
+static void
+PlayFormatClock(STRPTR dst, ULONG secs)
+{
+    if (secs >= 3600UL) {
+        sprintf((char *)dst, "%lu:%02lu:%02lu", secs / 3600UL,
+            (secs / 60UL) % 60UL, secs % 60UL);
+    } else {
+        sprintf((char *)dst, "%lu:%02lu", secs / 60UL, secs % 60UL);
+    }
+}
+
+/*
+ * Draw the panel row: a toggle per track, then the time code at the
+ * right edge. With force FALSE it only repaints when the displayed
+ * second changes, so it is cheap to call on every tick.
+ */
+static void
+PlayDrawPanel(struct PlayApp *app, BOOL force)
+{
+    struct RastPort *rp;
+    struct Window *w;
+    struct FFTrack *t;
+    struct FFAudioFormat *af;
+    struct FFTime pos;
+    struct FFTime dur;
+    struct TagItem q[4];
+    UBYTE buf[48];
+    UBYTE clk[16];
+    UBYTE clk2[16];
+    ULONG count;
+    ULONG i;
+    ULONG kind;
+    ULONG enabled;
+    ULONG secs;
+    ULONG vw;
+    ULONG vh;
+    LONG x;
+    LONG y;
+    LONG right;
+    LONG len;
+    LONG limit;     /* toggles must end left of the time code */
+
+    w = app->pa_Window;
+    if (w == NULL) {
+        return;
+    }
+    secs = 0;
+    if (app->pa_ScrubPreview >= 0) {
+        secs = (ULONG)app->pa_ScrubPreview;
+    } else if (app->pa_Movie != NULL) {
+        GetFFMoviePosition(app->pa_Movie, &pos);
+        secs = PlayTimeToMs(&pos) / 1000UL;
+    }
+    if (!force && secs == app->pa_PanelSecond) {
+        return;
+    }
+    app->pa_PanelSecond = secs;
+
+    rp = w->RPort;
+    y = (LONG)w->Height - (LONG)w->BorderBottom - 4L;
+    right = (LONG)w->Width - (LONG)w->BorderRight - 6L;
+    limit = right;
+    SetDrMd(rp, JAM1);
+    SetAPen(rp, 0);
+    RectFill(rp, (LONG)w->BorderLeft + 4, y - 9, right + 2, y + 2);
+    SetAPen(rp, 1);
+
+    /* Time code: position, plus duration when the movie knows it. */
+    clk2[0] = '\0';
+    if (app->pa_Movie != NULL) {
+        FFTIME_SET_NONE(&dur);
+        q[0].ti_Tag = FFMT_Duration;
+        q[0].ti_Data = (ULONG)&dur;
+        q[1].ti_Tag = TAG_DONE;
+        q[1].ti_Data = 0;
+        GetFFMovieAttrsA(app->pa_Movie, q);
+        PlayFormatClock(clk, secs);
+        if (!FFTIME_IS_NONE(&dur) && PlayTimeToMs(&dur) != 0) {
+            PlayFormatClock(clk2, PlayTimeToMs(&dur) / 1000UL);
+            sprintf((char *)buf, "%s / %s", (char *)clk, (char *)clk2);
+        } else {
+            sprintf((char *)buf, "%s", (char *)clk);
+        }
+        len = (LONG)FFStrLen((STRPTR)buf);
+        limit = right - TextLength(rp, (STRPTR)buf, len) - 8L;
+        Move(rp, limit + 8L, y);
+        Text(rp, (STRPTR)buf, len);
+    }
+
+    /* Track toggles from the left. */
+    app->pa_ToggleCount = 0;
+    if (app->pa_Movie == NULL) {
+        return;
+    }
+    x = (LONG)w->BorderLeft + 6L;
+    count = GetFFTrackCount(app->pa_Movie);
+    for (i = 0; i < count && app->pa_ToggleCount < PLAY_MAX_TOGGLES; i++) {
+        t = GetFFTrack(app->pa_Movie, i);
+        if (t == NULL) {
+            continue;
+        }
+        kind = 0;
+        enabled = 0;
+        af = NULL;
+        q[0].ti_Tag = FFTA_Kind;
+        q[0].ti_Data = (ULONG)&kind;
+        q[1].ti_Tag = FFTA_Enabled;
+        q[1].ti_Data = (ULONG)&enabled;
+        q[2].ti_Tag = FFTA_AudioFormat;
+        q[2].ti_Data = (ULONG)&af;
+        q[3].ti_Tag = TAG_DONE;
+        q[3].ti_Data = 0;
+        GetFFTrackAttrsA(t, q);
+        if (kind == FFTK_VIDEO) {
+            vw = 0;
+            vh = 0;
+            q[0].ti_Tag = FFMT_Width;
+            q[0].ti_Data = (ULONG)&vw;
+            q[1].ti_Tag = FFMT_Height;
+            q[1].ti_Data = (ULONG)&vh;
+            q[2].ti_Tag = TAG_DONE;
+            GetFFMovieAttrsA(app->pa_Movie, q);
+            if (vw != 0) {
+                sprintf((char *)buf, "[%c] Video %lux%lu",
+                    enabled ? 'x' : ' ', vw, vh);
+            } else {
+                sprintf((char *)buf, "[%c] Video", enabled ? 'x' : ' ');
+            }
+        } else if (kind == FFTK_AUDIO) {
+            if (af != NULL && af->af_SampleRate != 0) {
+                sprintf((char *)buf, "[%c] Audio %luk",
+                    enabled ? 'x' : ' ', af->af_SampleRate / 1000UL);
+            } else {
+                sprintf((char *)buf, "[%c] Audio", enabled ? 'x' : ' ');
+            }
+        } else {
+            continue;
+        }
+        len = (LONG)FFStrLen((STRPTR)buf);
+        /*
+         * Narrow window: drop the size / rate detail, and stop adding
+         * toggles once even the short form would reach the time code.
+         */
+        if (x + TextLength(rp, (STRPTR)buf, len) > limit) {
+            sprintf((char *)buf, "[%c] %s", enabled ? 'x' : ' ',
+                (kind == FFTK_VIDEO) ? "Vid" : "Aud");
+            len = (LONG)FFStrLen((STRPTR)buf);
+            if (x + TextLength(rp, (STRPTR)buf, len) > limit) {
+                break;
+            }
+        }
+        Move(rp, x, y);
+        Text(rp, (STRPTR)buf, len);
+        app->pa_ToggleTrack[app->pa_ToggleCount] = t;
+        app->pa_ToggleX0[app->pa_ToggleCount] = (WORD)x;
+        app->pa_ToggleX1[app->pa_ToggleCount] =
+            (WORD)(x + TextLength(rp, (STRPTR)buf, len));
+        app->pa_ToggleCount++;
+        x += TextLength(rp, (STRPTR)buf, len) + 12L;
+    }
+    /* Subtitles are not an FFTrack: a NULL track marks this toggle. */
+    if (app->pa_HasSubs && app->pa_ToggleCount < PLAY_MAX_TOGGLES) {
+        sprintf((char *)buf, "[%c] Subs", app->pa_SubsOn ? 'x' : ' ');
+        len = (LONG)FFStrLen((STRPTR)buf);
+        if (x + TextLength(rp, (STRPTR)buf, len) <= limit) {
+            Move(rp, x, y);
+            Text(rp, (STRPTR)buf, len);
+            app->pa_ToggleTrack[app->pa_ToggleCount] = NULL;
+            app->pa_ToggleX0[app->pa_ToggleCount] = (WORD)x;
+            app->pa_ToggleX1[app->pa_ToggleCount] =
+                (WORD)(x + TextLength(rp, (STRPTR)buf, len));
+            app->pa_ToggleCount++;
+        }
+    }
+}
+
+/*
+ * Subtitle band: centred, up to two lines, repainted only when the
+ * cue text changes (force: after a resize / layout change).
+ */
+static void
+PlayDrawSubs(struct PlayApp *app, BOOL force)
+{
+    struct Window *w;
+    struct RastPort *rp;
+    struct TagItem q[2];
+    STRPTR text;
+    UBYTE *line;
+    LONG left;
+    LONG right;
+    LONG top;
+    LONG bottom;
+    LONG y;
+    LONG len;
+    LONG tl;
+    ULONG i;
+    ULONG n;
+
+    w = app->pa_Window;
+    if (w == NULL || !app->pa_HasSubs) {
+        app->pa_SubShown[0] = '\0';
+        return;
+    }
+    text = NULL;
+    if (app->pa_Movie != NULL && app->pa_SubsOn) {
+        q[0].ti_Tag = FFMT_SubtitleText;
+        q[0].ti_Data = (ULONG)&text;
+        q[1].ti_Tag = TAG_DONE;
+        q[1].ti_Data = 0;
+        GetFFMovieAttrsA(app->pa_Movie, q);
+    }
+    if (text == NULL) {
+        text = (STRPTR)"";
+    }
+    for (i = 0; text[i] != '\0' && i + 1 < PLAY_SUB_TEXT &&
+        (UBYTE)text[i] == app->pa_SubShown[i]; i++) {
+        ;
+    }
+    if (!force && app->pa_SubShown[i] == '\0' &&
+        (text[i] == '\0' || i + 1 >= PLAY_SUB_TEXT)) {
+        return;                         /* unchanged */
+    }
+    for (i = 0; text[i] != '\0' && i + 1 < PLAY_SUB_TEXT; i++) {
+        app->pa_SubShown[i] = (UBYTE)text[i];
+    }
+    app->pa_SubShown[i] = '\0';
+
+    /* Band sits directly above the status row (see PlayDrawStatus). */
+    rp = w->RPort;
+    bottom = (LONG)w->Height - (LONG)w->BorderBottom - 26L - PLAY_PANEL_H
+        - PLAY_SCRUB_H - 11L;
+    top = bottom - PLAY_SUB_H + 1L;
+    left = (LONG)w->BorderLeft + 2L;
+    right = (LONG)w->Width - (LONG)w->BorderRight - 3L;
+    if (top < (LONG)w->BorderTop || right <= left) {
+        return;
+    }
+    SetAPen(rp, 0);
+    RectFill(rp, left, top, right, bottom);
+    SetAPen(rp, 1);
+    SetBPen(rp, 0);
+    SetDrMd(rp, JAM2);
+    line = app->pa_SubShown;
+    y = top + 2L + (LONG)rp->TxBaseline;
+    for (n = 0; n < 2 && *line != '\0'; n++) {
+        len = 0;
+        while (line[len] != '\0' && line[len] != '\n') {
+            len++;
+        }
+        tl = len;
+        while (tl > 0 && TextLength(rp, (STRPTR)line, tl) > right - left) {
+            tl--;
+        }
+        if (tl > 0) {
+            Move(rp, left + (right - left -
+                TextLength(rp, (STRPTR)line, tl)) / 2L, y);
+            Text(rp, (STRPTR)line, tl);
+        }
+        line += len;
+        if (*line == '\n') {
+            line++;
+        }
+        y += (LONG)rp->TxHeight + 1L;
+    }
+    SetDrMd(rp, JAM1);
+}
+
+/* ---- scrub bar ---------------------------------------------------- */
+
+static void
+PlayScrubCreate(struct PlayApp *app)
+{
+    struct Window *w;
+    APTR gad;
+    LONG gx;
+    LONG gy;
+    LONG gw;
+
+    w = app->pa_Window;
+    if (w == NULL || app->pa_Scrub != NULL) {
+        return;
+    }
+    gx = (LONG)w->BorderLeft + 6L;
+    gw = (LONG)w->Width - (LONG)w->BorderLeft - (LONG)w->BorderRight - 12L;
+    /* One row above the tape deck (whose top is H - BB - 22 - panel). */
+    gy = (LONG)w->Height - (LONG)w->BorderBottom - 22L - PLAY_PANEL_H
+        - PLAY_SCRUB_H + 1L;
+    if (gw < 60L) {
+        gw = 60L;
+    }
+    gad = NewObject(NULL, (UBYTE *)"propgclass",
+        GA_Left,        gx,
+        GA_Top,         gy,
+        GA_Width,       gw,
+        GA_Height,      PLAY_SCRUB_GH,
+        GA_ID,          (ULONG)PLAY_SCRUB_ID,
+        GA_RelVerify,   TRUE,
+        GA_Immediate,   TRUE,
+        GA_FollowMouse, TRUE,
+        GA_Disabled,    (app->pa_ScrubTotal == 0) ? TRUE : FALSE,
+        PGA_Freedom,    FREEHORIZ,
+        PGA_NewLook,    TRUE,
+        PGA_Total,      (app->pa_ScrubTotal != 0) ? app->pa_ScrubTotal + 1UL : 1UL,
+        PGA_Visible,    1UL,
+        PGA_Top,        app->pa_ScrubTop,
+        TAG_DONE);
+    if (gad == NULL) {
+        PlayLogWarn("NewObject(propgclass) failed - no scrub bar");
+        return;
+    }
+    app->pa_Scrub = gad;
+    AddGList(w, (struct Gadget *)gad, (UWORD)-1, 1L, NULL);
+    RefreshGList((struct Gadget *)gad, w, NULL, 1L);
+}
+
+static void
+PlayScrubDispose(struct PlayApp *app)
+{
+    if (app->pa_Scrub == NULL) {
+        return;
+    }
+    if (app->pa_Window != NULL) {
+        RemoveGList(app->pa_Window, (struct Gadget *)app->pa_Scrub, 1L);
+    }
+    DisposeObject(app->pa_Scrub);
+    app->pa_Scrub = NULL;
+}
+
+/* Range from the movie's duration; disabled when it is unknown. */
+static void
+PlayScrubSetup(struct PlayApp *app)
+{
+    struct FFTime dur;
+    ULONG secs;
+
+    secs = 0;
+    if (app->pa_Movie != NULL) {
+        GetFFMovieDuration(app->pa_Movie, &dur);
+        if (!FFTIME_IS_NONE(&dur)) {
+            secs = PlayTimeToMs(&dur) / 1000UL;
+        }
+    }
+    if (secs > 32000UL) {
+        secs = 32000UL;                 /* prop gadgets are 16-bit */
+    }
+    app->pa_ScrubTotal = secs;
+    app->pa_ScrubTop = 0;
+    app->pa_ScrubPreview = -1L;
+    if (app->pa_Scrub != NULL && app->pa_Window != NULL) {
+        SetGadgetAttrs((struct Gadget *)app->pa_Scrub, app->pa_Window, NULL,
+            GA_Disabled, (secs == 0) ? TRUE : FALSE,
+            PGA_Total,   secs + 1UL,
+            PGA_Visible, 1UL,
+            PGA_Top,     0UL,
+            TAG_DONE);
+    }
+    if (PlayDebug) {
+        PlayLogTrace("scrub range %lu s", secs);
+    }
+}
+
+/* Follow playback with the knob, unless the user is holding it. */
+static void
+PlayScrubRefresh(struct PlayApp *app)
+{
+    struct FFTime pos;
+    ULONG secs;
+
+    if (app->pa_Scrub == NULL || app->pa_Window == NULL ||
+        app->pa_Movie == NULL || app->pa_ScrubTotal == 0) {
+        return;
+    }
+    if ((((struct Gadget *)app->pa_Scrub)->Flags & GFLG_SELECTED) != 0) {
+        return;
+    }
+    GetFFMoviePosition(app->pa_Movie, &pos);
+    secs = PlayTimeToMs(&pos) / 1000UL;
+    if (secs > app->pa_ScrubTotal) {
+        secs = app->pa_ScrubTotal;
+    }
+    if (secs == app->pa_ScrubTop) {
+        return;
+    }
+    app->pa_ScrubTop = secs;
+    SetGadgetAttrs((struct Gadget *)app->pa_Scrub, app->pa_Window, NULL,
+        PGA_Top, secs, TAG_DONE);
+}
+
+static void
+PlayScrubDrag(struct PlayApp *app)
+{
+    ULONG top;
+
+    if (app->pa_Scrub == NULL ||
+        (((struct Gadget *)app->pa_Scrub)->Flags & GFLG_SELECTED) == 0) {
+        return;
+    }
+    top = 0;
+    GetAttr(PGA_Top, app->pa_Scrub, &top);
+    app->pa_ScrubPreview = (LONG)top;
+    PlayDrawPanel(app, FALSE);
+}
+
+/* Knob released (or bar clicked): seek there. */
+static void
+PlayScrubRelease(struct PlayApp *app)
+{
+    ULONG top;
+    struct FFTime to;
+
+    app->pa_ScrubPreview = -1L;
+    if (app->pa_Scrub == NULL || app->pa_Movie == NULL) {
+        return;
+    }
+    top = 0;
+    GetAttr(PGA_Top, app->pa_Scrub, &top);
+    app->pa_ScrubTop = top;
+    PlayMsToTime(&to, top * 1000UL);
+    if (PlayDebug) {
+        PlayLogDebug("scrub seek to=%lus", top);
+    }
+    if (SeekFFMovie(app->pa_Movie, &to, FFCF_KEYFRAME) != 0) {
+        PlayDrawStatus(app, "Seek not supported for this file");
+    }
+    app->pa_LastState = PLAY_STATE_UNKNOWN;
+    PlaySyncTransport(app);
+    PlayDrawPanel(app, TRUE);
+}
+
+/* ---- commands (menus, keys) --------------------------------------- */
+
+/* First track of a kind, or NULL. */
+static struct FFTrack *
+PlayFindTrack(struct PlayApp *app, ULONG want)
+{
+    struct TagItem q[2];
+    struct FFTrack *t;
+    ULONG count;
+    ULONG i;
+    ULONG kind;
+
+    if (app->pa_Movie == NULL) {
+        return NULL;
+    }
+    count = GetFFTrackCount(app->pa_Movie);
+    for (i = 0; i < count; i++) {
+        t = GetFFTrack(app->pa_Movie, i);
+        if (t == NULL) {
+            continue;
+        }
+        kind = 0;
+        q[0].ti_Tag = FFTA_Kind;
+        q[0].ti_Data = (ULONG)&kind;
+        q[1].ti_Tag = TAG_DONE;
+        q[1].ti_Data = 0;
+        GetFFTrackAttrsA(t, q);
+        if (kind == want) {
+            return t;
+        }
+    }
+    return NULL;
+}
+
+static ULONG
+PlayTrackEnabled(struct FFTrack *t)
+{
+    struct TagItem q[2];
+    ULONG en;
+
+    en = 0;
+    if (t != NULL) {
+        q[0].ti_Tag = FFTA_Enabled;
+        q[0].ti_Data = (ULONG)&en;
+        q[1].ti_Tag = TAG_DONE;
+        q[1].ti_Data = 0;
+        GetFFTrackAttrsA(t, q);
+    }
+    return en;
+}
+
+static void
+PlaySetTrackEnabled(struct FFTrack *t, ULONG on)
+{
+    struct TagItem q[2];
+
+    if (t == NULL) {
+        return;
+    }
+    q[0].ti_Tag = FFTA_Enabled;
+    q[0].ti_Data = on ? TRUE : FALSE;
+    q[1].ti_Tag = TAG_DONE;
+    q[1].ti_Data = 0;
+    SetFFTrackAttrsA(t, q);
+}
+
+/*
+ * Mirror Loop / Mute / Show Video onto the menu check marks. Menu
+ * items may only be changed with the strip detached.
+ */
+static void
+PlaySyncMenuChecks(struct PlayApp *app)
+{
+    struct Menu *m;
+    struct MenuItem *mi;
+    struct FFTrack *a;
+    struct FFTrack *v;
+    ULONG on;
+    ULONG cmd;
+
+    if (app->pa_Window == NULL || app->pa_Menu == NULL) {
+        return;
+    }
+    a = PlayFindTrack(app, FFTK_AUDIO);
+    v = PlayFindTrack(app, FFTK_VIDEO);
+    ClearMenuStrip(app->pa_Window);
+    for (m = app->pa_Menu; m != NULL; m = m->NextMenu) {
+        for (mi = m->FirstItem; mi != NULL; mi = mi->NextItem) {
+            cmd = (ULONG)GTMENUITEM_USERDATA(mi);
+            if (cmd == PLAY_CMD_LOOP) {
+                on = app->pa_Loop;
+            } else if (cmd == PLAY_CMD_MUTE) {
+                on = (a != NULL && !PlayTrackEnabled(a));
+                if (a != NULL) {
+                    mi->Flags |= ITEMENABLED;
+                } else {
+                    mi->Flags &= ~ITEMENABLED;
+                }
+            } else if (cmd == PLAY_CMD_SUBS) {
+                on = (app->pa_HasSubs && app->pa_SubsOn);
+                if (app->pa_HasSubs) {
+                    mi->Flags |= ITEMENABLED;
+                } else {
+                    mi->Flags &= ~ITEMENABLED;
+                }
+            } else if (cmd == PLAY_CMD_VIDEO) {
+                on = (v != NULL && PlayTrackEnabled(v));
+                if (v != NULL) {
+                    mi->Flags |= ITEMENABLED;
+                } else {
+                    mi->Flags &= ~ITEMENABLED;
+                }
+            } else {
+                continue;
+            }
+            if (on) {
+                mi->Flags |= CHECKED;
+            } else {
+                mi->Flags &= ~CHECKED;
+            }
+        }
+    }
+    ResetMenuStrip(app->pa_Window, app->pa_Menu);
+}
+
+/* Seek by delta seconds from the current position, clamped. */
+static void
+PlaySeekRelative(struct PlayApp *app, LONG delta)
+{
+    struct FFTime pos;
+    struct FFTime dur;
+    LONG ms;
+    LONG maxms;
+
+    if (app->pa_Movie == NULL) {
+        return;
+    }
+    GetFFMoviePosition(app->pa_Movie, &pos);
+    ms = (LONG)PlayTimeToMs(&pos) + delta * 1000L;
+    if (ms < 0L) {
+        ms = 0L;
+    }
+    GetFFMovieDuration(app->pa_Movie, &dur);
+    if (!FFTIME_IS_NONE(&dur)) {
+        maxms = (LONG)PlayTimeToMs(&dur) - 1000L;
+        if (maxms > 0L && ms > maxms) {
+            ms = maxms;
+        }
+    }
+    PlayMsToTime(&pos, (ULONG)ms);
+    if (SeekFFMovie(app->pa_Movie, &pos, FFCF_KEYFRAME) != 0) {
+        PlayDrawStatus(app, "Seek not supported for this file");
+        return;
+    }
+    app->pa_LastState = PLAY_STATE_UNKNOWN;
+    PlaySyncTransport(app);
+    PlayScrubRefresh(app);
+    PlayDrawPanel(app, TRUE);
+}
+
+static void
+PlayAbout(struct PlayApp *app)
+{
+    struct EasyStruct es;
+
+    es.es_StructSize = sizeof(es);
+    es.es_Flags = 0;
+    es.es_Title = (UBYTE *)"About Play";
+    es.es_TextFormat = (UBYTE *)"FastForward Play\n\n"
+        "A media player for AmigaOS 3\n"
+        "built on fastforward.library\n\n"
+        "Keys: Space play/pause, S stop,\n"
+        "cursor left/right 10 s, up/down 1 min,\n"
+        "M mute, V video, L loop, I info";
+    es.es_GadgetFormat = (UBYTE *)"Ok";
+    EasyRequestArgs(app->pa_Window, &es, NULL, NULL);
+}
+
+/* Returns 1 when the command asks to quit. */
+static ULONG
+PlayDoCommand(struct PlayApp *app, ULONG cmd)
+{
+    ULONG st;
+    struct FFTrack *t;
+
+    switch (cmd) {
+    case PLAY_CMD_OPEN:
+        if (PlayPickFile(app) == RETURN_OK) {
+            PlayOpenMovie(app, (CONST_STRPTR)app->pa_Path);
+        }
+        break;
+    case PLAY_CMD_CLOSE:
+        PlayCloseMovie(app);
+        PlayDrawPanel(app, TRUE);
+        PlaySyncMenuChecks(app);
+        PlayDrawStatus(app, "Ready - choose Project / Open...");
+        break;
+    case PLAY_CMD_INFO:
+        if (app->pa_Inspector == NULL) {
+            PlayInspectorOpen(app);
+        } else {
+            PlayInspectorClose(app);
+        }
+        break;
+    case PLAY_CMD_ABOUT:
+        PlayAbout(app);
+        break;
+    case PLAY_CMD_QUIT:
+        return 1UL;
+    case PLAY_CMD_LOOP:
+        app->pa_Loop = (UBYTE)!app->pa_Loop;
+        PlaySyncMenuChecks(app);
+        PlayDrawStatus(app, app->pa_Loop ? "Loop on" : "Loop off");
+        break;
+    default:
+        break;
+    }
+    if (app->pa_Movie == NULL) {
+        return 0UL;
+    }
+    switch (cmd) {
+    case PLAY_CMD_PLAYPAUSE:
+        st = GetFFMovieState(app->pa_Movie);
+        if (st == FFMS_PLAYING || st == FFMS_PREROLL) {
+            PauseFFMovie(app->pa_Movie);
+        } else {
+            PlayFFMovie(app->pa_Movie);
+        }
+        PlaySyncTransport(app);
+        break;
+    case PLAY_CMD_STOP:
+        StopFFMovie(app->pa_Movie);
+        PlaySyncTransport(app);
+        break;
+    case PLAY_CMD_START:
+        PlaySeekRelative(app, -0x7FFFL);
+        break;
+    case PLAY_CMD_BACK10:
+        PlaySeekRelative(app, -10L);
+        break;
+    case PLAY_CMD_FWD10:
+        PlaySeekRelative(app, 10L);
+        break;
+    case PLAY_CMD_BACK60:
+        PlaySeekRelative(app, -60L);
+        break;
+    case PLAY_CMD_FWD60:
+        PlaySeekRelative(app, 60L);
+        break;
+    case PLAY_CMD_FFWD:
+        FastForwardFFMovie(app->pa_Movie);
+        PlayDrawStatus(app, "Fast forward");
+        break;
+    case PLAY_CMD_REVERSE:
+        ReverseFFMovie(app->pa_Movie);
+        PlayDrawStatus(app, "Rewind");
+        break;
+    case PLAY_CMD_MUTE:
+        t = PlayFindTrack(app, FFTK_AUDIO);
+        PlaySetTrackEnabled(t, !PlayTrackEnabled(t));
+        PlayDrawPanel(app, TRUE);
+        PlaySyncMenuChecks(app);
+        break;
+    case PLAY_CMD_SUBS:
+        if (app->pa_HasSubs) {
+            app->pa_SubsOn = (UBYTE)!app->pa_SubsOn;
+            PlayDrawSubs(app, TRUE);
+            PlayDrawPanel(app, TRUE);
+            PlaySyncMenuChecks(app);
+        }
+        break;
+    case PLAY_CMD_VIDEO:
+        t = PlayFindTrack(app, FFTK_VIDEO);
+        PlaySetTrackEnabled(t, !PlayTrackEnabled(t));
+        PlayDrawPanel(app, TRUE);
+        PlaySyncMenuChecks(app);
+        break;
+    default:
+        break;
+    }
+    return 0UL;
+}
+
+/* A click on the panel row toggles the track under the pointer. */
+static void
+PlayPanelClick(struct PlayApp *app, WORD mx, WORD my)
+{
+    struct Window *w;
+    struct TagItem q[2];
+    ULONG enabled;
+    ULONG i;
+    LONG y;
+
+    w = app->pa_Window;
+    if (w == NULL || app->pa_Movie == NULL) {
+        return;
+    }
+    y = (LONG)w->Height - (LONG)w->BorderBottom - 4L;
+    if ((LONG)my < y - 9L || (LONG)my > y + 2L) {
+        return;
+    }
+    for (i = 0; i < app->pa_ToggleCount; i++) {
+        if (mx >= app->pa_ToggleX0[i] && mx <= app->pa_ToggleX1[i]) {
+            if (app->pa_ToggleTrack[i] == NULL) {
+                PlayDoCommand(app, PLAY_CMD_SUBS);
+                return;
+            }
+            enabled = 0;
+            q[0].ti_Tag = FFTA_Enabled;
+            q[0].ti_Data = (ULONG)&enabled;
+            q[1].ti_Tag = TAG_DONE;
+            q[1].ti_Data = 0;
+            GetFFTrackAttrsA(app->pa_ToggleTrack[i], q);
+            q[0].ti_Data = (ULONG)(enabled ? FALSE : TRUE);
+            SetFFTrackAttrsA(app->pa_ToggleTrack[i], q);
+            if (PlayDebug) {
+                PlayLogDebug("track toggle %ld -> %ld",
+                    i, (LONG)(enabled ? 0 : 1));
+            }
+            PlayDrawPanel(app, TRUE);
+            PlaySyncMenuChecks(app);
+            return;
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
 /* ASL file requester                                                   */
 /* ------------------------------------------------------------------ */
 static LONG
@@ -706,13 +1605,13 @@ PlayPickFile(struct PlayApp *app)
     LONG ok;
 
     if (PlayDebug) {
-        Printf("DEBUG Play: opening ASL file requester aslbase=%lx window=%lx\n",
+        PlayLogTrace("opening ASL file requester aslbase=%lx window=%lx",
             (ULONG)AslBase, (ULONG)app->pa_Window);
     }
 
     if (AslBase == NULL || app->pa_Window == NULL) {
         if (PlayDebug) {
-            Printf("DEBUG Play: ASL requester unavailable\n");
+            PlayLogTrace("ASL requester unavailable");
         }
         return RETURN_FAIL;
     }
@@ -725,14 +1624,14 @@ PlayPickFile(struct PlayApp *app)
         TAG_DONE);
     if (fr == NULL) {
         if (PlayDebug) {
-            Printf("DEBUG Play: AllocAslRequestTags failed\n");
+            PlayLogTrace("AllocAslRequestTags failed");
         }
         return RETURN_FAIL;
     }
 
     ok = (LONG)AslRequest(fr, NULL);
     if (PlayDebug) {
-        Printf("DEBUG Play: AslRequest returned %ld drawer='%s' file='%s'\n",
+        PlayLogTrace("AslRequest returned %ld drawer='%s' file='%s'",
             ok,
             fr->fr_Drawer != NULL ? fr->fr_Drawer : (STRPTR)"",
             fr->fr_File != NULL ? fr->fr_File : (STRPTR)"");
@@ -745,7 +1644,7 @@ PlayPickFile(struct PlayApp *app)
         FFStrCopyN(app->pa_Path, app->pa_Drawer, sizeof(app->pa_Path));
         AddPart(app->pa_Path, app->pa_File, sizeof(app->pa_Path));
         if (PlayDebug) {
-            Printf("DEBUG Play: ASL selected path='%s'\n",
+            PlayLogTrace("ASL selected path='%s'",
                 (STRPTR)app->pa_Path);
         }
         FreeAslRequest(fr);
@@ -770,18 +1669,12 @@ PlayDescribeTracks(struct FFMovie *movie)
     struct TagItem qtags[5];
 
     count = GetFFTrackCount(movie);
-    PlayLogInfo("tracks=%ld", count);
-    if (PlayDebug) {
-        Printf("DEBUG Play: movie=%lx track_count=%ld\n",
-            (ULONG)movie, count);
-    }
+    PlayLogDebug("tracks=%ld", count);
 
     for (i = 0; i < count; i++) {
         t = GetFFTrack(movie, i);
         if (t == NULL) {
-            if (PlayDebug) {
-                Printf("DEBUG Play: track %ld returned NULL\n", i);
-            }
+            PlayLogTrace("track %ld returned NULL", i);
             continue;
         }
         kind = 0;
@@ -798,29 +1691,25 @@ PlayDescribeTracks(struct FFMovie *movie)
         qtags[3].ti_Data = 0;
 
         GetFFTrackAttrsA(t, qtags);
-        if (PlayDebug) {
-            Printf("DEBUG Play: track=%ld ptr=%lx kind=%ld desc=%lx audiofmt=%lx\n",
-                i, (ULONG)t, kind, (ULONG)desc, (ULONG)af);
-        }
-
-        Printf("  [%ld] kind=%ld %s",
-            i, kind, desc != NULL ? desc : (STRPTR)"");
         if (af != NULL && af->af_SampleRate != 0) {
-            Printf("  %ld Hz x %ld ch %ld bit",
+            PlayLogDebug("track %ld kind=%ld '%s' rate=%ld ch=%ld bits=%ld",
+                i, kind, desc != NULL ? desc : (STRPTR)"",
                 af->af_SampleRate, af->af_Channels, af->af_Bits);
+        } else {
+            PlayLogDebug("track %ld kind=%ld '%s'",
+                i, kind, desc != NULL ? desc : (STRPTR)"");
         }
-        Printf("\n");
     }
 }
 
 static LONG
 PlayOpenMovie(struct PlayApp *app, CONST_STRPTR path)
 {
-    struct TagItem mtags[10];
+    struct TagItem mtags[12];
     ULONG i;
 
     if (PlayDebug) {
-        Printf("DEBUG Play: PlayOpenMovie path='%s' window=%lx\n",
+        PlayLogTrace("PlayOpenMovie path='%s' window=%lx",
             path != NULL ? path : (STRPTR)"", (ULONG)app->pa_Window);
     }
 
@@ -853,47 +1742,64 @@ PlayOpenMovie(struct PlayApp *app, CONST_STRPTR path)
             mtags[i].ti_Tag  = FFMT_BitMap;
             mtags[i++].ti_Data = (ULONG)app->pa_Window->RPort->BitMap;
         }
+        /*
+         * Files without video get the first installed visualiser,
+         * drawn at the top of the window (the audio-only layout leaves
+         * PLAY_VIS_H pixels for it).
+         */
+        {
+            mtags[i].ti_Tag  = FFMT_Visual;
+            mtags[i++].ti_Data = (ULONG)"";
+            mtags[i].ti_Tag  = FFMT_VisualHeight;
+            mtags[i++].ti_Data = (ULONG)PLAY_VIS_H;
+        }
     }
     mtags[i].ti_Tag  = TAG_DONE;
     mtags[i].ti_Data = 0;
 
     if (PlayDebug) {
-        Printf("DEBUG Play: movie tags path=%lx autoplay=%ld ahiunit=%ld volume=%lx\n",
+        PlayLogTrace("movie tags path=%lx autoplay=%ld ahiunit=%ld volume=%lx",
             mtags[0].ti_Data, mtags[1].ti_Data,
             mtags[2].ti_Data, mtags[3].ti_Data);
         if (app->pa_Window != NULL) {
-            Printf("DEBUG Play: movie render tags window=%lx rport=%lx bitmap=%lx\n",
+            PlayLogTrace("movie render tags window=%lx rport=%lx bitmap=%lx",
                 (ULONG)app->pa_Window,
                 (ULONG)app->pa_Window->RPort,
                 app->pa_Window->RPort != NULL
                     ? (ULONG)app->pa_Window->RPort->BitMap : 0UL);
         }
-        Printf("DEBUG Play: calling OpenFFMovieA\n");
-        Flush(Output());
+        PlayLogTrace("calling OpenFFMovieA");
     }
 
     app->pa_Movie = OpenFFMovieA(mtags);
-    if (PlayDebug) {
-        Flush(Output());
-    }
     if (app->pa_Movie == NULL) {
-        PlayLogError("cannot open movie: %s", path);
+        PlayLogError("open '%s' failed", path);
         PlayDumpLastError("OpenFFMovieA");
-        if (PlayDebug) {
-            Printf("DEBUG Play: OpenFFMovieA failed path='%s'\n", path);
-        }
         PlayDrawStatus(app, "Open failed");
         return RETURN_FAIL;
     }
     if (PlayDebug) {
-        Printf("DEBUG Play: OpenFFMovieA returned movie=%lx sigmask=%lx state=%ld\n",
+        PlayLogDebug("open '%s' movie=%lx sigmask=%lx state=%ld", path,
             (ULONG)app->pa_Movie,
             GetFFMovieSignalMask(app->pa_Movie),
             GetFFMovieState(app->pa_Movie));
+        PlayDescribeTracks(app->pa_Movie);
     }
+    {
+        ULONG hs;
 
-    PlayLogInfo("opened '%s'", path);
-    PlayDescribeTracks(app->pa_Movie);
+        hs = 0;
+        mtags[0].ti_Tag = FFMT_HasSubtitle;
+        mtags[0].ti_Data = (ULONG)&hs;
+        mtags[1].ti_Tag = TAG_DONE;
+        mtags[1].ti_Data = 0;
+        GetFFMovieAttrsA(app->pa_Movie, mtags);
+        app->pa_HasSubs = (UBYTE)(hs != 0);
+        app->pa_SubsOn = app->pa_HasSubs;   /* on by default */
+        app->pa_SubShown[0] = '\0';
+    }
+    PlayDrawPanel(app, TRUE);
+    PlaySyncMenuChecks(app);
     /*
      * If the new movie carries video, adapt the window to its frame
      * size: PlayResizeWindowForVideo() disposes the tape-deck and
@@ -919,7 +1825,169 @@ PlayOpenMovie(struct PlayApp *app, CONST_STRPTR path)
     } else {
         PlayDrawStatus(app, (CONST_STRPTR)"Playing");
     }
+    PlaySetScreenTitle(app);
     return RETURN_OK;
+}
+
+/* Append " - " and src to dst (size dstLen), truncating to fit. */
+static void
+PlayTitleAppend(UBYTE *dst, ULONG dstLen, CONST_STRPTR src)
+{
+    ULONG n;
+
+    if (src == NULL || src[0] == '\0') {
+        return;
+    }
+    n = (ULONG)strlen((char *)dst);
+    if (n + 4 >= dstLen) {
+        return;
+    }
+    strcpy((char *)dst + n, " - ");
+    n += 3;
+    strncpy((char *)dst + n, (char *)src, dstLen - n - 1);
+    dst[dstLen - 1] = '\0';
+}
+
+/*
+ * Screen title while Play's window is active: "FastForward Play", then
+ * the file and static metadata (artist / title tags, first video and
+ * audio stream, duration). Set when a file opens or closes and when
+ * the window opens; never while playing, so the title bar is not
+ * redrawn during playback.
+ */
+static void
+PlaySetScreenTitle(struct PlayApp *app)
+{
+    struct FFMovie *m;
+    struct FFTrack *t;
+    struct TagItem q[4];
+    struct FFAudioFormat af;
+    struct FFVideoFormat vf;
+    STRPTR s;
+    STRPTR artist;
+    STRPTR codec;
+    ULONG kind;
+    ULONG i;
+    ULONG n;
+    ULONG len;
+    ULONG dur;
+    struct FFTime durT;
+    UBYTE haveV;
+    UBYTE haveA;
+    UBYTE part[96];
+    UBYTE clock[16];
+
+    strcpy((char *)app->pa_ScrTitle, "FastForward Play");
+    m = app->pa_Movie;
+    if (m != NULL) {
+        PlayTitleAppend(app->pa_ScrTitle, sizeof(app->pa_ScrTitle),
+            (CONST_STRPTR)FilePart((STRPTR)app->pa_Path));
+
+        artist = NULL;
+        s = NULL;
+        q[0].ti_Tag = FFMETA_Key;
+        q[0].ti_Data = FFMETA_Artist;
+        q[1].ti_Tag = FFMETA_String;
+        q[1].ti_Data = (ULONG)&artist;
+        q[2].ti_Tag = TAG_DONE;
+        q[2].ti_Data = 0;
+        GetFFMovieAttrsA(m, q);
+        q[0].ti_Data = FFMETA_Title;
+        q[1].ti_Data = (ULONG)&s;
+        GetFFMovieAttrsA(m, q);
+        part[0] = '\0';
+        if (artist != NULL && artist[0] != '\0') {
+            sprintf((char *)part, "%.40s", (char *)artist);
+            if (s != NULL && s[0] != '\0') {
+                strcat((char *)part, ": ");
+            }
+        }
+        if (s != NULL && s[0] != '\0') {
+            len = (ULONG)strlen((char *)part);
+            sprintf((char *)part + len, "%.48s", (char *)s);
+        }
+        PlayTitleAppend(app->pa_ScrTitle, sizeof(app->pa_ScrTitle), part);
+
+        haveV = 0;
+        haveA = 0;
+        n = GetFFTrackCount(m);
+        for (i = 0; i < n && !(haveV && haveA); i++) {
+            t = GetFFTrack(m, i);
+            if (t == NULL) {
+                continue;
+            }
+            kind = 0;
+            codec = NULL;
+            q[0].ti_Tag = FFTA_Kind;
+            q[0].ti_Data = (ULONG)&kind;
+            q[1].ti_Tag = FFTA_CodecName;
+            q[1].ti_Data = (ULONG)&codec;
+            q[2].ti_Tag = TAG_DONE;
+            q[2].ti_Data = 0;
+            GetFFTrackAttrsA(t, q);
+            part[0] = '\0';
+            if (kind == FFTK_VIDEO && !haveV) {
+                haveV = 1;
+                memset(&vf, 0, sizeof(vf));
+                q[0].ti_Tag = FFTA_VideoFormat;
+                q[0].ti_Data = (ULONG)&vf;
+                q[1].ti_Tag = TAG_DONE;
+                q[1].ti_Data = 0;
+                GetFFTrackAttrsA(t, q);
+                if (codec != NULL && codec[0] != '\0') {
+                    sprintf((char *)part, "%.32s", (char *)codec);
+                }
+                if (vf.vf_Width != 0 && vf.vf_Height != 0) {
+                    len = (ULONG)strlen((char *)part);
+                    sprintf((char *)part + len, "%s%lux%lu",
+                        (len != 0) ? " " : "", vf.vf_Width, vf.vf_Height);
+                }
+            } else if (kind == FFTK_AUDIO && !haveA) {
+                haveA = 1;
+                memset(&af, 0, sizeof(af));
+                q[0].ti_Tag = FFTA_AudioFormat;
+                q[0].ti_Data = (ULONG)&af;
+                q[1].ti_Tag = TAG_DONE;
+                q[1].ti_Data = 0;
+                GetFFTrackAttrsA(t, q);
+                if (codec != NULL && codec[0] != '\0') {
+                    sprintf((char *)part, "%.32s", (char *)codec);
+                }
+                if (af.af_SampleRate != 0) {
+                    len = (ULONG)strlen((char *)part);
+                    sprintf((char *)part + len, "%s%lu.%lu kHz",
+                        (len != 0) ? " " : "", af.af_SampleRate / 1000UL,
+                        (af.af_SampleRate % 1000UL) / 100UL);
+                }
+                if (af.af_Channels == 1 || af.af_Channels == 2) {
+                    strcat((char *)part,
+                        (af.af_Channels == 1) ? " mono" : " stereo");
+                } else if (af.af_Channels > 2) {
+                    len = (ULONG)strlen((char *)part);
+                    sprintf((char *)part + len, " %lu ch",
+                        (ULONG)af.af_Channels);
+                }
+            }
+            PlayTitleAppend(app->pa_ScrTitle, sizeof(app->pa_ScrTitle),
+                part);
+        }
+
+        FFTIME_SET_NONE(&durT);
+        q[0].ti_Tag = FFMT_Duration;
+        q[0].ti_Data = (ULONG)&durT;
+        q[1].ti_Tag = TAG_DONE;
+        q[1].ti_Data = 0;
+        GetFFMovieAttrsA(m, q);
+        dur = FFTIME_IS_NONE(&durT) ? 0UL : PlayTimeToMs(&durT);
+        if (dur != 0) {
+            PlayFormatClock(clock, dur / 1000UL);
+            PlayTitleAppend(app->pa_ScrTitle, sizeof(app->pa_ScrTitle),
+                clock);
+        }
+    }
+    if (app->pa_Window != NULL) {
+        SetWindowTitles(app->pa_Window, (UBYTE *)~0UL, app->pa_ScrTitle);
+    }
 }
 
 static void
@@ -927,12 +1995,16 @@ PlayCloseMovie(struct PlayApp *app)
 {
     if (app->pa_Movie != NULL) {
         if (PlayDebug) {
-            Printf("DEBUG Play: closing movie movie=%lx state=%ld\n",
+            PlayLogDebug("close movie=%lx state=%ld",
                 (ULONG)app->pa_Movie,
                 GetFFMovieState(app->pa_Movie));
         }
         CloseFFMovie(app->pa_Movie);
         app->pa_Movie = NULL;
+        app->pa_HasSubs = 0;
+        app->pa_SubShown[0] = '\0';
+        app->pa_ToggleCount = 0;
+        PlaySetScreenTitle(app);
     }
     /*
      * Always reset the gadget after teardown, even when there was
@@ -947,9 +2019,9 @@ PlayCloseMovie(struct PlayApp *app)
  *
  * Layout target (top to bottom inside the window's inner client rect):
  *
- *   [ video render area  ]   vw x vh - video.sink blits the decoded
+ *   [ video render area  ]   vw x vh - planar.sink blits the decoded
  *                            frame here at (BorderLeft, BorderTop).
- *                            The C2P / RTG path inside video.sink
+ *                            The C2P / RTG path inside planar.sink
  *                            already targets that offset, so as long
  *                            as the window has enough room the full
  *                            frame comes through unclipped.
@@ -1013,13 +2085,12 @@ PlayResizeWindowForVideo(struct PlayApp *app)
     qtags[2].ti_Data = 0;
     GetFFMovieAttrsA(app->pa_Movie, qtags);
 
-    if (vw == 0 || vh == 0) {
-        if (PlayDebug) {
-            Printf("DEBUG Play: resize skipped vw=%lu vh=%lu"
-                " (audio-only or no video metadata)\n", vw, vh);
-        }
-        return RETURN_FAIL;
-    }
+    /*
+     * Audio-only (no frame size): use a compact layout with just the
+     * status row and the tape-deck, so a window that was enlarged for
+     * a previous video file shrinks back instead of showing an empty
+     * render area.
+     */
 
     /*
      * Border / row math:
@@ -1040,10 +2111,18 @@ PlayResizeWindowForVideo(struct PlayApp *app)
               (LONG)app->pa_Window->BorderBottom;
     statusH = 18L;
     tapeH = 16L + 10L;
-    paddingV = 4L;
+    paddingV = 4L + PLAY_PANEL_H + PLAY_SCRUB_H;
+    if (app->pa_HasSubs) {
+        paddingV += PLAY_SUB_H;          /* subtitle band under video */
+    }
 
-    newWidth = (LONG)vw + borderH + 12L;
-    newHeight = (LONG)vh + borderV + statusH + tapeH + paddingV;
+    if (vw == 0 || vh == 0) {
+        newWidth = PLAY_AUDIO_WIDTH;
+        newHeight = borderV + statusH + tapeH + paddingV + PLAY_VIS_H + 8L;
+    } else {
+        newWidth = (LONG)vw + borderH + 12L;
+        newHeight = (LONG)vh + borderV + statusH + tapeH + paddingV;
+    }
 
     /*
      * Clamp to the parent screen so the new window box is reachable
@@ -1075,8 +2154,22 @@ PlayResizeWindowForVideo(struct PlayApp *app)
     if (newWidth < 240L) {
         newWidth = 240L;
     }
-    if (newHeight < 80L) {
+    if (vw != 0 && vh != 0 && newHeight < 80L) {
         newHeight = 80L;
+    }
+
+    /*
+     * Already the right size: Intuition sends no IDCMP_NEWSIZE for a
+     * no-op ChangeWindowBox(), so the tape-deck would never be rebuilt.
+     * Let the caller seed the existing one inline instead.
+     */
+    if (newWidth == (LONG)app->pa_Window->Width &&
+        newHeight == (LONG)app->pa_Window->Height) {
+        if (PlayDebug) {
+            PlayLogTrace("window already %ldx%ld, no resize",
+                newWidth, newHeight);
+        }
+        return RETURN_FAIL;
     }
 
     /*
@@ -1101,8 +2194,8 @@ PlayResizeWindowForVideo(struct PlayApp *app)
     }
 
     if (PlayDebug) {
-        Printf("DEBUG Play: resizing window for video vw=%lu vh=%lu"
-            " left=%ld top=%ld width=%ld height=%ld\n",
+        PlayLogDebug("resizing window vw=%lu vh=%lu"
+            " left=%ld top=%ld width=%ld height=%ld",
             vw, vh, newLeft, newTop, newWidth, newHeight);
     }
 
@@ -1183,7 +2276,7 @@ PlayTapeDeckCreate(struct PlayApp *app)
     }
     if (TapeDeckBase == NULL) {
         if (PlayDebug) {
-            Printf("DEBUG Play: tapedeck.gadget unavailable, skipping\n");
+            PlayLogTrace("tapedeck.gadget unavailable, skipping");
         }
         return RETURN_FAIL;
     }
@@ -1202,7 +2295,7 @@ PlayTapeDeckCreate(struct PlayApp *app)
         - (LONG)app->pa_Window->BorderRight - 12L;
     gh = 16L;
     gy = (LONG)app->pa_Window->Height
-        - (LONG)app->pa_Window->BorderBottom - gh - 6L;
+        - (LONG)app->pa_Window->BorderBottom - gh - 6L - PLAY_PANEL_H;
     if (gw < 120L) {
         gw = 120L;
     }
@@ -1211,8 +2304,8 @@ PlayTapeDeckCreate(struct PlayApp *app)
     }
 
     if (PlayDebug) {
-        Printf("DEBUG Play: creating tape-deck gadget left=%ld top=%ld"
-            " width=%ld height=%ld\n", gx, gy, gw, gh);
+        PlayLogTrace("creating tape-deck gadget left=%ld top=%ld"
+            " width=%ld height=%ld", gx, gy, gw, gh);
     }
 
     /*
@@ -1241,11 +2334,9 @@ PlayTapeDeckCreate(struct PlayApp *app)
      *                   toggles play/pause.
      *   TDECK_Frames - slider range. Seeds at 0 here and is rewritten
      *                   to GetFFMovieDuration() in PlayTapeDeckOn-
-     *                   MovieOpen(). The slider then operates in
-     *                   engine tick units directly: TDECK_CurrentFrame
-     *                   values feed straight into SeekFFMovie() and
-     *                   GetFFMoviePosition() results feed straight
-     *                   back. No conversion in this file.
+     *                   MovieOpen(). The slider operates in
+     *                   milliseconds; PlayTimeToMs()/PlayMsToTime()
+     *                   convert to and from the engine's FFTime.
      *   TDECK_CurrentFrame - initial slider position.
      *   TDECK_Mode  - start out in STOP so the play button isn't
      *                   lit before a movie is even loaded.
@@ -1285,9 +2376,10 @@ PlayTapeDeckCreate(struct PlayApp *app)
     RefreshGList((struct Gadget *)gad, app->pa_Window, NULL, 1L);
 
     if (PlayDebug) {
-        Printf("DEBUG Play: tape-deck gadget=%lx attached\n",
+        PlayLogTrace("tape-deck gadget=%lx attached",
             (ULONG)gad);
     }
+    PlayScrubCreate(app);
     return RETURN_OK;
 }
 
@@ -1299,13 +2391,16 @@ PlayTapeDeckCreate(struct PlayApp *app)
 static void
 PlayTapeDeckDispose(struct PlayApp *app)
 {
+    if (app != NULL) {
+        PlayScrubDispose(app);
+    }
     if (app == NULL || app->pa_TapeDeck == NULL) {
         return;
     }
 
     if (app->pa_Window != NULL) {
         if (PlayDebug) {
-            Printf("DEBUG Play: removing tape-deck gadget=%lx\n",
+            PlayLogTrace("removing tape-deck gadget=%lx",
                 (ULONG)app->pa_TapeDeck);
         }
         RemoveGList(app->pa_Window,
@@ -1321,23 +2416,25 @@ PlayTapeDeckDispose(struct PlayApp *app)
  * the slider range to match the movie's duration, drop the play
  * head to zero, paint the mode as Play (or Stop in noplay mode).
  *
- * GetFFMovieDuration() returns the clip length in the same engine
- * tick units as GetFFMoviePosition() and SeekFFMovie() consume, so
- * we feed the value through as-is - no remapping. The gadget's
- * slider is then directly addressable in those ticks.
+ * GetFFMovieDuration() returns an FFTime (microseconds); the slider
+ * runs in milliseconds so it is converted with PlayTimeToMs().
  */
 static void
 PlayTapeDeckOnMovieOpen(struct PlayApp *app)
 {
     UWORD mode;
     ULONG duration;
+    struct FFTime dur;
 
     if (app == NULL || app->pa_TapeDeck == NULL || app->pa_Window == NULL) {
         return;
     }
     mode = PlayNoPlay ? (UWORD)BUT_STOP : (UWORD)BUT_PLAY;
-    duration = (app->pa_Movie != NULL)
-        ? GetFFMovieDuration(app->pa_Movie) : 0UL;
+    duration = 0UL;
+    if (app->pa_Movie != NULL) {
+        GetFFMovieDuration(app->pa_Movie, &dur);
+        duration = PlayTimeToMs(&dur);
+    }
     SetGadgetAttrs((struct Gadget *)app->pa_TapeDeck, app->pa_Window,
         NULL,
         TDECK_Frames,        duration,
@@ -1346,9 +2443,11 @@ PlayTapeDeckOnMovieOpen(struct PlayApp *app)
         TDECK_Paused,        FALSE,
         TAG_DONE);
     app->pa_LastSliderValue = 0L;
+    app->pa_LastState = PLAY_STATE_UNKNOWN;
+    PlayScrubSetup(app);
     if (PlayDebug) {
-        Printf("DEBUG Play: tape-deck reset for new movie mode=%ld"
-            " duration=%lu\n", (ULONG)mode, duration);
+        PlayLogTrace("tape-deck reset for new movie mode=%ld"
+            " duration=%lu", (ULONG)mode, duration);
     }
 }
 
@@ -1369,6 +2468,80 @@ PlayTapeDeckOnMovieClose(struct PlayApp *app)
         TDECK_CurrentFrame, 0UL,
         TAG_DONE);
     app->pa_LastSliderValue = 0L;
+    app->pa_LastState = PLAY_STATE_UNKNOWN;
+}
+
+/*
+ * Mirror the engine's state onto the tape-deck buttons and the status
+ * line. The engine is the single source of truth: every transport
+ * action calls this afterwards, and so does the main loop on each
+ * movie wake-up (which catches end of stream and errors). It only
+ * touches Intuition when the state actually changed.
+ */
+static void
+PlaySyncTransport(struct PlayApp *app)
+{
+    ULONG state;
+    ULONG mode;
+    ULONG paused;
+    CONST_STRPTR text;
+
+    if (app == NULL || app->pa_Movie == NULL) {
+        return;
+    }
+    state = GetFFMovieState(app->pa_Movie);
+    if (state == app->pa_LastState) {
+        return;
+    }
+    app->pa_LastState = state;
+
+    mode = (ULONG)BUT_STOP;
+    paused = FALSE;
+    switch (state) {
+    case FFMS_PREROLL:
+    case FFMS_PLAYING:
+        mode = (ULONG)BUT_PLAY;
+        text = (CONST_STRPTR)"Playing";
+        break;
+    case FFMS_PAUSED:
+        mode = (ULONG)BUT_PLAY;
+        paused = TRUE;
+        text = (CONST_STRPTR)"Paused";
+        break;
+    case FFMS_FINISHED:
+        text = (CONST_STRPTR)"Finished";
+        if (app->pa_Loop) {
+            /* Playback / Loop: start again from the top. */
+            RewindFFMovie(app->pa_Movie);
+            PlayFFMovie(app->pa_Movie);
+            app->pa_LastState = PLAY_STATE_UNKNOWN;
+            mode = (ULONG)BUT_PLAY;
+            text = (CONST_STRPTR)"Playing (loop)";
+        }
+        break;
+    case FFMS_OPENED:
+        text = (CONST_STRPTR)"Ready";
+        break;
+    case FFMS_ERROR:
+        text = (CONST_STRPTR)"Error";
+        break;
+    case FFMS_STOPPED:
+    default:
+        text = (CONST_STRPTR)"Stopped";
+        break;
+    }
+    if (PlayDebug) {
+        PlayLogTrace("sync state=%ld mode=%ld paused=%ld",
+            state, mode, paused);
+    }
+    if (app->pa_TapeDeck != NULL && app->pa_Window != NULL) {
+        SetGadgetAttrs((struct Gadget *)app->pa_TapeDeck, app->pa_Window,
+            NULL,
+            TDECK_Mode,   mode,
+            TDECK_Paused, paused,
+            TAG_DONE);
+    }
+    PlayDrawStatus(app, (STRPTR)text);
 }
 
 /*
@@ -1383,6 +2556,7 @@ PlayTapeDeckHandleEvent(struct PlayApp *app, struct IntuiMessage *im)
     ULONG mode;
     ULONG paused;
     LONG  frame;
+    struct FFTime seekTo;
     LONG  frameMoved;
 
     if (app == NULL || app->pa_TapeDeck == NULL || app->pa_Window == NULL) {
@@ -1400,8 +2574,8 @@ PlayTapeDeckHandleEvent(struct PlayApp *app, struct IntuiMessage *im)
     GetAttr((Tag)TDECK_CurrentFrame, app->pa_TapeDeck, (ULONG *)&frame);
 
     if (PlayDebug) {
-        Printf("DEBUG Play: tape-deck GADGETUP mode=%ld paused=%ld"
-            " frame=%ld lastSlider=%ld\n",
+        PlayLogTrace("tape-deck GADGETUP mode=%ld paused=%ld"
+            " frame=%ld lastSlider=%ld",
             mode, paused, frame, app->pa_LastSliderValue);
     }
 
@@ -1434,9 +2608,10 @@ PlayTapeDeckHandleEvent(struct PlayApp *app, struct IntuiMessage *im)
     frameMoved = (frame != app->pa_LastSliderValue);
     if (frameMoved != FALSE) {
         if (PlayDebug) {
-            Printf("DEBUG Play: tape-deck seek frame=%ld\n", frame);
+            PlayLogDebug("tape-deck seek frame=%ld", frame);
         }
-        SeekFFMovie(app->pa_Movie, (ULONG)frame, 0UL);
+        PlayMsToTime(&seekTo, (ULONG)frame);
+        SeekFFMovie(app->pa_Movie, &seekTo, 0UL);
         app->pa_LastSliderValue = frame;
         PlayDrawStatus(app, "Seeking");
     }
@@ -1451,19 +2626,18 @@ PlayTapeDeckHandleEvent(struct PlayApp *app, struct IntuiMessage *im)
          */
         if (paused != FALSE) {
             PauseFFMovie(app->pa_Movie);
-            PlayDrawStatus(app, "Paused");
         } else {
             PlayFFMovie(app->pa_Movie);
-            PlayDrawStatus(app, "Playing");
         }
+        PlaySyncTransport(app);
         break;
     case BUT_PAUSE:
         PauseFFMovie(app->pa_Movie);
-        PlayDrawStatus(app, "Paused");
+        PlaySyncTransport(app);
         break;
     case BUT_STOP:
         StopFFMovie(app->pa_Movie);
-        PlayDrawStatus(app, "Stopped");
+        PlaySyncTransport(app);
         break;
     case BUT_REWIND:
     case BUT_BEGIN:
@@ -1475,6 +2649,7 @@ PlayTapeDeckHandleEvent(struct PlayApp *app, struct IntuiMessage *im)
          * updates the status text.
          */
         RewindFFMovie(app->pa_Movie);
+        PlaySyncTransport(app);
         app->pa_LastSliderValue = 0L;
         SetGadgetAttrs((struct Gadget *)app->pa_TapeDeck, app->pa_Window,
             NULL,
@@ -1489,7 +2664,7 @@ PlayTapeDeckHandleEvent(struct PlayApp *app, struct IntuiMessage *im)
         break;
     default:
         if (PlayDebug) {
-            Printf("DEBUG Play: tape-deck unhandled mode=%ld\n", mode);
+            PlayLogTrace("tape-deck unhandled mode=%ld", mode);
         }
         break;
     }
@@ -1505,6 +2680,7 @@ static void
 PlayTapeDeckHandleScrub(struct PlayApp *app)
 {
     LONG frame;
+    struct FFTime seekTo;
     LONG selected;
 
     if (app == NULL || app->pa_TapeDeck == NULL ||
@@ -1525,9 +2701,10 @@ PlayTapeDeckHandleScrub(struct PlayApp *app)
 
     app->pa_LastSliderValue = frame;
     if (PlayDebug) {
-        Printf("DEBUG Play: tape-deck scrub frame=%ld\n", frame);
+        PlayLogTrace("tape-deck scrub frame=%ld", frame);
     }
-    SeekFFMovie(app->pa_Movie, (ULONG)frame, 0UL);
+    PlayMsToTime(&seekTo, (ULONG)frame);
+    SeekFFMovie(app->pa_Movie, &seekTo, 0UL);
 }
 
 /*
@@ -1543,7 +2720,7 @@ PlayTapeDeckRefreshFromMovie(struct PlayApp *app)
 {
     ULONG position;
     LONG  selected;
-    ULONG state;
+    struct FFTime pos;
 
     if (app == NULL || app->pa_TapeDeck == NULL ||
         app->pa_Window == NULL || app->pa_Movie == NULL) {
@@ -1554,32 +2731,18 @@ PlayTapeDeckRefreshFromMovie(struct PlayApp *app)
         return;  /* user is dragging - don't fight them */
     }
 
-    position = GetFFMoviePosition(app->pa_Movie);
+    GetFFMoviePosition(app->pa_Movie, &pos);
+    position = PlayTimeToMs(&pos);
     if ((LONG)position == app->pa_LastSliderValue) {
         return;
     }
     app->pa_LastSliderValue = (LONG)position;
 
-    /*
-     * Reflect the engine's PLAYING / PAUSED / FINISHED state on the
-     * gadget too so the lit button matches what the user actually
-     * hears. We only need this on finish - the gadget's own button
-     * state from a user click already matches PLAYING / PAUSED.
-     */
-    state = GetFFMovieState(app->pa_Movie);
-    if (state == FFMS_FINISHED) {
-        SetGadgetAttrs((struct Gadget *)app->pa_TapeDeck, app->pa_Window,
-            NULL,
-            TDECK_CurrentFrame, position,
-            TDECK_Mode,         (ULONG)BUT_STOP,
-            TDECK_Paused,       FALSE,
-            TAG_DONE);
-    } else {
-        SetGadgetAttrs((struct Gadget *)app->pa_TapeDeck, app->pa_Window,
-            NULL,
-            TDECK_CurrentFrame, position,
-            TAG_DONE);
-    }
+    /* Button state is PlaySyncTransport()'s job; this is the head. */
+    SetGadgetAttrs((struct Gadget *)app->pa_TapeDeck, app->pa_Window,
+        NULL,
+        TDECK_CurrentFrame, position,
+        TAG_DONE);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1618,13 +2781,13 @@ PlayInspectorOpen(struct PlayApp *app)
     }
 
     if (PlayDebug) {
-        Printf("DEBUG Play: opening inspector window\n");
+        PlayLogTrace("opening inspector window");
     }
 
     nw.LeftEdge   = 80;
     nw.TopEdge    = 80;
-    nw.Width      = 380;
-    nw.Height     = 230;
+    nw.Width      = 460;
+    nw.Height     = 320;
     nw.DetailPen  = 0;
     nw.BlockPen   = 1;
     /*
@@ -1635,10 +2798,13 @@ PlayInspectorOpen(struct PlayApp *app)
      */
     nw.IDCMPFlags = IDCMP_CLOSEWINDOW
                   | IDCMP_REFRESHWINDOW
+                  | IDCMP_NEWSIZE
                   | IDCMP_INTUITICKS;
     nw.Flags      = WFLG_DRAGBAR
                   | WFLG_DEPTHGADGET
                   | WFLG_CLOSEGADGET
+                  | WFLG_SIZEGADGET
+                  | WFLG_SIZEBBOTTOM
                   | WFLG_SMART_REFRESH
                   | WFLG_NOCAREREFRESH;
     nw.FirstGadget = NULL;
@@ -1667,7 +2833,7 @@ PlayInspectorOpen(struct PlayApp *app)
     app->pa_InspectorSigMask =
         1UL << app->pa_Inspector->UserPort->mp_SigBit;
     if (PlayDebug) {
-        Printf("DEBUG Play: inspector opened win=%lx sigMask=%lx\n",
+        PlayLogTrace("inspector opened win=%lx sigMask=%lx",
             (ULONG)app->pa_Inspector, app->pa_InspectorSigMask);
     }
     PlayInspectorRefresh(app);
@@ -1681,7 +2847,7 @@ PlayInspectorClose(struct PlayApp *app)
         return;
     }
     if (PlayDebug) {
-        Printf("DEBUG Play: closing inspector window=%lx\n",
+        PlayLogTrace("closing inspector window=%lx",
             (ULONG)app->pa_Inspector);
     }
     CloseWindow(app->pa_Inspector);
@@ -1727,6 +2893,17 @@ PlayInspectorHandleIDCMP(struct PlayApp *app)
              */
             BeginRefresh(app->pa_Inspector);
             EndRefresh(app->pa_Inspector, TRUE);
+            PlayInspectorRefresh(app);
+            break;
+        case IDCMP_NEWSIZE:
+            /* Clear the whole interior: rows are clipped to the width. */
+            EraseRect(app->pa_Inspector->RPort,
+                (LONG)app->pa_Inspector->BorderLeft,
+                (LONG)app->pa_Inspector->BorderTop,
+                (LONG)app->pa_Inspector->Width
+                    - (LONG)app->pa_Inspector->BorderRight - 1L,
+                (LONG)app->pa_Inspector->Height
+                    - (LONG)app->pa_Inspector->BorderBottom - 1L);
             PlayInspectorRefresh(app);
             break;
         case IDCMP_INTUITICKS:
@@ -1799,11 +2976,24 @@ PlayInspectorDrawRow(struct PlayApp *app, LONG row, CONST_STRPTR text)
     xRight = (LONG)app->pa_Inspector->Width
            - (LONG)app->pa_Inspector->BorderRight - 4;
 
+    /* Rows below the bottom border are not drawn at all. */
+    if (y + 1 > (LONG)app->pa_Inspector->Height
+            - (LONG)app->pa_Inspector->BorderBottom - 1) {
+        return;
+    }
     SetAPen(rp, 0);
     RectFill(rp, x - 2, y - 8, xRight, y + 1);
     SetAPen(rp, 1);
     Move(rp, x, y);
-    Text(rp, (STRPTR)text, (LONG)FFStrLen(text));
+    /* Clip to the interior: TextFit counts the glyphs that fit. */
+    if (xRight > x) {
+        struct TextExtent te;
+        ULONG fit;
+
+        fit = TextFit(rp, (STRPTR)text, (ULONG)FFStrLen(text), &te, NULL,
+            1L, xRight - x, 32767L);
+        Text(rp, (STRPTR)text, (LONG)fit);
+    }
 }
 
 /*
@@ -1906,6 +3096,8 @@ PlayInspectorRefresh(struct PlayApp *app)
     ULONG position;
     ULONG duration;
     ULONG timescale;
+    struct FFTime posT;
+    struct FFTime durT;
     ULONG sampleRate;
     ULONG channels;
     ULONG width;
@@ -1946,7 +3138,9 @@ PlayInspectorRefresh(struct PlayApp *app)
     state          = 0;
     position       = 0;
     duration       = 0;
-    timescale      = 0;
+    timescale      = 1000UL;   /* position/duration below are in ms */
+    FFTIME_SET_NONE(&posT);
+    FFTIME_SET_NONE(&durT);
     sampleRate     = 0;
     channels       = 0;
     width          = 0;
@@ -1969,9 +3163,8 @@ PlayInspectorRefresh(struct PlayApp *app)
     if (app->pa_Movie != NULL) {
         i = 0;
         mtags[i].ti_Tag = FFMT_State;        mtags[i].ti_Data = (ULONG)&state; i++;
-        mtags[i].ti_Tag = FFMT_Position;     mtags[i].ti_Data = (ULONG)&position; i++;
-        mtags[i].ti_Tag = FFMT_Duration;     mtags[i].ti_Data = (ULONG)&duration; i++;
-        mtags[i].ti_Tag = FFMT_TimeScale;    mtags[i].ti_Data = (ULONG)&timescale; i++;
+        mtags[i].ti_Tag = FFMT_Position;     mtags[i].ti_Data = (ULONG)&posT; i++;
+        mtags[i].ti_Tag = FFMT_Duration;     mtags[i].ti_Data = (ULONG)&durT; i++;
         mtags[i].ti_Tag = FFMT_SampleRate;   mtags[i].ti_Data = (ULONG)&sampleRate; i++;
         mtags[i].ti_Tag = FFMT_Channels;     mtags[i].ti_Data = (ULONG)&channels; i++;
         mtags[i].ti_Tag = FFMT_Width;        mtags[i].ti_Data = (ULONG)&width; i++;
@@ -2013,15 +3206,50 @@ PlayInspectorRefresh(struct PlayApp *app)
     case FFMS_ERROR:     stateStr = "ERROR";     break;
     default:             stateStr = "?";         break;
     }
+    /*
+     * What is playing: file name, then whatever tags the demuxer found
+     * (ID3, MP4 ilst, Matroska tags, Vorbis comments, RIFF INFO, ...).
+     */
+    {
+        static const ULONG metaKeys[] = {
+            FFMETA_Title, FFMETA_Artist, FFMETA_Album, FFMETA_Date,
+            FFMETA_Genre, FFMETA_Comment, FFMETA_Copyright
+        };
+        static const char *const metaNames[] = {
+            "Title:", "Artist:", "Album:", "Date:",
+            "Genre:", "Comment:", "Copyright:"
+        };
+        struct TagItem mq[3];
+        STRPTR ms;
+        ULONG mk;
+
+        sprintf(buf, "File:         %.80s",
+            (char *)FilePart((STRPTR)app->pa_Path));
+        PlayInspectorDrawRow(app, row++, buf);
+        for (mk = 0; mk < sizeof(metaKeys) / sizeof(metaKeys[0]); mk++) {
+            ms = NULL;
+            mq[0].ti_Tag = FFMETA_Key;
+            mq[0].ti_Data = metaKeys[mk];
+            mq[1].ti_Tag = FFMETA_String;
+            mq[1].ti_Data = (ULONG)&ms;
+            mq[2].ti_Tag = TAG_DONE;
+            mq[2].ti_Data = 0;
+            GetFFMovieAttrsA(app->pa_Movie, mq);
+            if (ms != NULL && ms[0] != '\0') {
+                sprintf(buf, "%-14s%.80s", metaNames[mk], (char *)ms);
+                PlayInspectorDrawRow(app, row++, buf);
+            }
+        }
+        PlayInspectorDrawRow(app, row++, "");
+    }
     sprintf(buf, "State:        %s", stateStr);
     PlayInspectorDrawRow(app, row++, buf);
 
+    position = PlayTimeToMs(&posT);
+    duration = PlayTimeToMs(&durT);
     PlayInspectorFormatTime(fmt1, sizeof(fmt1), position, timescale);
     PlayInspectorFormatTime(fmt2, sizeof(fmt2), duration, timescale);
     sprintf(buf, "Position:     %s / %s", fmt1, fmt2);
-    PlayInspectorDrawRow(app, row++, buf);
-
-    sprintf(buf, "TimeScale:    %lu ticks/sec", timescale);
     PlayInspectorDrawRow(app, row++, buf);
 
     /* blank row */
@@ -2076,8 +3304,8 @@ PlayInspectorRefresh(struct PlayApp *app)
 
     /*
      * Drops per second: compare the deltas of cumulative drops and
-     * movie position since the previous refresh. fm_Position runs at
-     * fm_TimeScale ticks/sec, so (drops * timescale) / position_delta
+     * movie position since the previous refresh. position is in ms
+     * (timescale = 1000), so (drops * timescale) / position_delta
      * yields drops/sec without needing wall-clock ticks. We require a
      * stable timescale across the window so a seek that resets the
      * counters does not produce a misleading spike.
@@ -2158,14 +3386,23 @@ PlayPumpEvents(struct PlayApp *app)
     }
     while (PollFFMovieEvent(app->pa_Movie, &ev) > 0) {
         if (PlayDebug) {
-            Printf("DEBUG Play: movie event kind=%ld time=%ld tags=%lx\n",
-                ev.fe_Kind, ev.fe_Time, (ULONG)ev.fe_Tags);
+            PlayLogDebug("movie event kind=%ld time=%ldms tags=%lx",
+                ev.fe_Kind, PlayTimeToMs(&ev.fe_Time), (ULONG)ev.fe_Tags);
         }
         switch (ev.fe_Kind) {
         case FFEV_EOS:
-            PlayDrawStatus(app, "End of stream");
+            /* Shown via PlaySyncTransport() as "Finished". */
             break;
         case FFEV_FORMAT:
+            /*
+             * Frame size became known once decoding started (raw MPEG
+             * and other push-fed streams): size the window for it.
+             */
+            if (PlayDebug) {
+                PlayLogTrace("format event, re-layout");
+            }
+            PlayResizeWindowForVideo(app);
+            break;
         case FFEV_SEEK:
         case FFEV_FLUSH:
         case FFEV_TAGS:
@@ -2192,8 +3429,6 @@ PlayHandleIDCMP(struct PlayApp *app)
     ULONG class;
     UWORD code;
     UWORD menuNum;
-    UWORD menuId;
-    UWORD itemId;
     struct MenuItem *mi;
     ULONG quit;
 
@@ -2224,7 +3459,7 @@ PlayHandleIDCMP(struct PlayApp *app)
         local.Seconds = im->Seconds;
         local.Micros = im->Micros;
         if (PlayDebug) {
-            Printf("DEBUG Play: IDCMP class=%lx code=%lx iaddr=%lx\n",
+            PlayLogTrace("IDCMP class=%lx code=%lx iaddr=%lx",
                 class, (ULONG)code, (ULONG)im->IAddress);
         }
         ReplyMsg((struct Message *)im);
@@ -2236,120 +3471,60 @@ PlayHandleIDCMP(struct PlayApp *app)
 
         case IDCMP_MENUPICK:
             menuNum = code;
-            while (menuNum != MENUNULL) {
+            while (menuNum != MENUNULL && quit == 0UL) {
                 mi = ItemAddress(app->pa_Menu, (ULONG)menuNum);
                 if (mi == NULL) {
                     break;
                 }
-                menuId = MENUNUM(menuNum);
-                itemId = ITEMNUM(menuNum);
                 if (PlayDebug) {
-                    Printf("DEBUG Play: menu pick raw=%lx menu=%ld item=%ld next=%lx\n",
-                        (ULONG)menuNum, (ULONG)menuId,
-                        (ULONG)itemId, (ULONG)mi->NextSelect);
+                    PlayLogTrace("menu pick cmd=%ld",
+                        (ULONG)GTMENUITEM_USERDATA(mi));
                 }
-
-                if (menuId == MENU_PROJECT) {
-                    switch (itemId) {
-                    case ITEM_OPEN:
-                        if (PlayPickFile(app) == RETURN_OK) {
-                            PlayOpenMovie(app,
-                                (CONST_STRPTR)app->pa_Path);
-                        }
-                        break;
-                    case ITEM_INSPECT:
-                        /*
-                         * Toggle the Inspector window. Open if not
-                         * already up; close it if visible so the same
-                         * menu item works as a hide/show toggle (same
-                         * UX as Workbench's "Show All" toggle).
-                         */
-                        if (app->pa_Inspector == NULL) {
-                            PlayInspectorOpen(app);
-                        } else {
-                            PlayInspectorClose(app);
-                        }
-                        break;
-                    case ITEM_QUIT:
-                        quit = 1UL;
-                        break;
-                    default:
-                        break;
-                    }
-                } else if (menuId == MENU_TRANSPORT
-                           && app->pa_Movie != NULL) {
-                    switch (itemId) {
-                    case ITEM_PLAY:
-                        PlayFFMovie(app->pa_Movie);
-                        PlayDrawStatus(app, "Playing");
-                        break;
-                    case ITEM_PAUSE:
-                        PauseFFMovie(app->pa_Movie);
-                        PlayDrawStatus(app, "Paused");
-                        break;
-                    case ITEM_STOP:
-                        StopFFMovie(app->pa_Movie);
-                        PlayDrawStatus(app, "Stopped");
-                        break;
-                    case ITEM_REWIND:
-                        RewindFFMovie(app->pa_Movie);
-                        PlayDrawStatus(app, "Rewound");
-                        break;
-                    case ITEM_FFWD:
-                        FastForwardFFMovie(app->pa_Movie);
-                        PlayDrawStatus(app, "Fast forward");
-                        break;
-                    case ITEM_REVERSE:
-                        ReverseFFMovie(app->pa_Movie);
-                        PlayDrawStatus(app, "Reverse");
-                        break;
-                    default:
-                        break;
-                    }
-                }
+                quit = PlayDoCommand(app, (ULONG)GTMENUITEM_USERDATA(mi));
                 menuNum = mi->NextSelect;
+            }
+            break;
+
+        case IDCMP_RAWKEY:
+            /* Cursor keys: left/right 10 s, up/down 1 min. */
+            switch (code) {
+            case 0x4F: quit = PlayDoCommand(app, PLAY_CMD_BACK10); break;
+            case 0x4E: quit = PlayDoCommand(app, PLAY_CMD_FWD10);  break;
+            case 0x4C: quit = PlayDoCommand(app, PLAY_CMD_FWD60);  break;
+            case 0x4D: quit = PlayDoCommand(app, PLAY_CMD_BACK60); break;
+            default: break;
             }
             break;
 
         case IDCMP_VANILLAKEY:
             if (PlayDebug) {
-                Printf("DEBUG Play: vanilla key code=%ld\n",
+                PlayLogTrace("vanilla key code=%ld",
                     (ULONG)code);
             }
             switch ((UBYTE)code) {
             case ' ':
-                if (app->pa_Movie != NULL) {
-                    if (GetFFMovieState(app->pa_Movie)
-                        == FFMS_PLAYING) {
-                        PauseFFMovie(app->pa_Movie);
-                        PlayDrawStatus(app, "Paused");
-                        /*
-                         * Reflect the new state on the tape-deck so
-                         * the play button shows paused. The gadget
-                         * does not poll the engine - we have to push
-                         * the state to it.
-                         */
-                        if (app->pa_TapeDeck != NULL) {
-                            SetGadgetAttrs(
-                                (struct Gadget *)app->pa_TapeDeck,
-                                app->pa_Window, NULL,
-                                TDECK_Mode,   (ULONG)BUT_PLAY,
-                                TDECK_Paused, TRUE,
-                                TAG_DONE);
-                        }
-                    } else {
-                        PlayFFMovie(app->pa_Movie);
-                        PlayDrawStatus(app, "Playing");
-                        if (app->pa_TapeDeck != NULL) {
-                            SetGadgetAttrs(
-                                (struct Gadget *)app->pa_TapeDeck,
-                                app->pa_Window, NULL,
-                                TDECK_Mode,   (ULONG)BUT_PLAY,
-                                TDECK_Paused, FALSE,
-                                TAG_DONE);
-                        }
-                    }
-                }
+                quit = PlayDoCommand(app, PLAY_CMD_PLAYPAUSE);
+                break;
+            case 'm':
+                quit = PlayDoCommand(app, PLAY_CMD_MUTE);
+                break;
+            case 'l':
+                quit = PlayDoCommand(app, PLAY_CMD_LOOP);
+                break;
+            case 'v':
+                quit = PlayDoCommand(app, PLAY_CMD_VIDEO);
+                break;
+            case 't':
+                quit = PlayDoCommand(app, PLAY_CMD_SUBS);
+                break;
+            case 's':
+                quit = PlayDoCommand(app, PLAY_CMD_STOP);
+                break;
+            case 'i':
+                quit = PlayDoCommand(app, PLAY_CMD_INFO);
+                break;
+            case 13:                /* Return: play / pause too */
+                quit = PlayDoCommand(app, PLAY_CMD_PLAYPAUSE);
                 break;
             case 27:                /* ESC */
             case 'q':
@@ -2386,18 +3561,41 @@ PlayHandleIDCMP(struct PlayApp *app)
              * from before the resize sit at the wrong line now.
              */
             if (PlayDebug) {
-                Printf("DEBUG Play: NEWSIZE width=%ld height=%ld\n",
+                PlayLogTrace("NEWSIZE width=%ld height=%ld",
                     (LONG)app->pa_Window->Width,
                     (LONG)app->pa_Window->Height);
             }
+            /*
+             * Clear the whole client area: the video sink renders
+             * into this RastPort, and stale frame pixels (plus the
+             * old tape-deck/status row) otherwise stay where the
+             * previous geometry left them. EraseRect() uses the
+             * layer backfill and does not touch the RastPort's pens,
+             * which the video sink may share from its own task. The
+             * next decoded frame repaints the video area.
+             */
+            if (app->pa_Window->Width > app->pa_Window->BorderLeft
+                    + app->pa_Window->BorderRight
+                && app->pa_Window->Height > app->pa_Window->BorderTop
+                    + app->pa_Window->BorderBottom) {
+                EraseRect(app->pa_Window->RPort,
+                    (LONG)app->pa_Window->BorderLeft,
+                    (LONG)app->pa_Window->BorderTop,
+                    (LONG)app->pa_Window->Width
+                        - (LONG)app->pa_Window->BorderRight - 1L,
+                    (LONG)app->pa_Window->Height
+                        - (LONG)app->pa_Window->BorderBottom - 1L);
+            }
             PlayRebuildTapeDeckAfterResize(app);
+            PlayDrawPanel(app, TRUE);
+            PlayDrawSubs(app, TRUE);
             if (app->pa_Movie == NULL) {
                 PlayDrawStatus(app,
                     "Ready - choose Project / Open... or play <file>");
-            } else if (PlayNoPlay) {
-                PlayDrawStatus(app, (CONST_STRPTR)"Opened");
             } else {
-                PlayDrawStatus(app, (CONST_STRPTR)"Playing");
+                /* Re-seed buttons and status from the engine state. */
+                app->pa_LastState = PLAY_STATE_UNKNOWN;
+                PlaySyncTransport(app);
             }
             break;
 
@@ -2409,7 +3607,11 @@ PlayHandleIDCMP(struct PlayApp *app)
              * unrelated GADGETUPs (e.g. if a future revision adds
              * more gadgets to the window).
              */
-            PlayTapeDeckHandleEvent(app, &local);
+            if (app->pa_Scrub != NULL && local.IAddress == app->pa_Scrub) {
+                PlayScrubRelease(app);
+            } else {
+                PlayTapeDeckHandleEvent(app, &local);
+            }
             break;
 
         case IDCMP_MOUSEMOVE:
@@ -2419,6 +3621,7 @@ PlayHandleIDCMP(struct PlayApp *app)
              * so the user can scrub by ear.
              */
             PlayTapeDeckHandleScrub(app);
+            PlayScrubDrag(app);
             break;
 
         case IDCMP_INTUITICKS:
@@ -2429,6 +3632,15 @@ PlayHandleIDCMP(struct PlayApp *app)
              * update via PlayMainLoop().
              */
             PlayTapeDeckRefreshFromMovie(app);
+            PlayScrubRefresh(app);
+            PlayDrawPanel(app, FALSE);
+            PlayDrawSubs(app, FALSE);
+            break;
+
+        case IDCMP_MOUSEBUTTONS:
+            if (code == SELECTDOWN) {
+                PlayPanelClick(app, local.MouseX, local.MouseY);
+            }
             break;
 
         default:
@@ -2463,7 +3675,7 @@ PlayMainLoop(struct PlayApp *app)
     }
     winSig = 1UL << app->pa_Window->UserPort->mp_SigBit;
     if (PlayDebug) {
-        Printf("DEBUG Play: main loop start winSig=%lx ctrlc=%lx\n",
+        PlayLogTrace("main loop start winSig=%lx ctrlc=%lx",
             winSig, ctrlc);
     }
 
@@ -2476,8 +3688,8 @@ PlayMainLoop(struct PlayApp *app)
         }
 
         if (PlayDebug) {
-            Printf("DEBUG Play: waiting winSig=%lx movieSig=%lx"
-                " inspectSig=%lx ctrlc=%lx\n",
+            PlayLogTrace("waiting winSig=%lx movieSig=%lx"
+                " inspectSig=%lx ctrlc=%lx",
                 winSig, movieSig, app->pa_InspectorSigMask, ctrlc);
         }
         /*
@@ -2488,13 +3700,12 @@ PlayMainLoop(struct PlayApp *app)
          */
         signals = Wait(winSig | movieSig | app->pa_InspectorSigMask | ctrlc);
         if (PlayDebug) {
-            Printf("DEBUG Play: woke signals=%lx\n", signals);
+            PlayLogTrace("woke signals=%lx", signals);
         }
 
         if ((signals & ctrlc) != 0UL) {
-            PlayLogWarn("***Break (CTRL-C)");
             if (PlayDebug) {
-                Printf("DEBUG Play: CTRL-C received\n");
+                PlayLogDebug("CTRL-C: stopping");
             }
             if (app->pa_Movie != NULL) {
                 StopFFMovie(app->pa_Movie);
@@ -2505,7 +3716,7 @@ PlayMainLoop(struct PlayApp *app)
 
         if ((signals & winSig) != 0UL) {
             if (PlayDebug) {
-                Printf("DEBUG Play: handling window signal\n");
+                PlayLogTrace("handling window signal");
             }
             quit = PlayHandleIDCMP(app);
         }
@@ -2529,11 +3740,9 @@ PlayMainLoop(struct PlayApp *app)
             if (app->pa_Movie != NULL) {
                 state = GetFFMovieState(app->pa_Movie);
                 if (PlayDebug) {
-                    Printf("DEBUG Play: movie state=%ld\n", state);
+                    PlayLogDebug("movie state=%ld", state);
                 }
-                if (state == FFMS_FINISHED) {
-                    PlayDrawStatus(app, "Finished");
-                }
+                PlaySyncTransport(app);
                 /*
                  * Refresh the tape-deck slider on every wake-up so
                  * the user sees the play head advance as audio
@@ -2543,6 +3752,9 @@ PlayMainLoop(struct PlayApp *app)
                  * the slider value would actually change.
                  */
                 PlayTapeDeckRefreshFromMovie(app);
+                PlayScrubRefresh(app);
+                PlayDrawPanel(app, FALSE);
+                PlayDrawSubs(app, FALSE);
                 /*
                  * Inspector window mirrors the same cadence: redraw
                  * its stats on every movie wake-up so FPS / bitrate
@@ -2566,6 +3778,8 @@ PlayFromPath(CONST_STRPTR path)
     struct PlayApp app;
     LONG rc;
 
+    FFFillBytes(&app, sizeof(app), 0);
+    app.pa_ScrubPreview = -1L;
     app.pa_Window = NULL;
     app.pa_Menu   = NULL;
     app.pa_Movie  = NULL;
@@ -2578,14 +3792,14 @@ PlayFromPath(CONST_STRPTR path)
     app.pa_File[0]   = '\0';
 
     if (PlayDebug) {
-        Printf("DEBUG Play: PlayFromPath path='%s'\n",
+        PlayLogTrace("PlayFromPath path='%s'",
             path != NULL ? path : (STRPTR)"");
     }
 
     rc = PlayOpenLibs();
     if (rc != RETURN_OK) {
         if (PlayDebug) {
-            Printf("DEBUG Play: PlayOpenLibs failed rc=%ld\n", rc);
+            PlayLogTrace("PlayOpenLibs failed rc=%ld", rc);
         }
         PlayCloseLibs();
         return rc;
@@ -2594,7 +3808,7 @@ PlayFromPath(CONST_STRPTR path)
     rc = PlayOpenWindow(&app);
     if (rc != RETURN_OK) {
         if (PlayDebug) {
-            Printf("DEBUG Play: PlayOpenWindow failed rc=%ld\n", rc);
+            PlayLogTrace("PlayOpenWindow failed rc=%ld", rc);
         }
         PlayCloseLibs();
         return rc;
@@ -2618,7 +3832,7 @@ PlayFromPath(CONST_STRPTR path)
         }
     } else {
         if (PlayDebug) {
-            Printf("DEBUG Play: no path supplied; using requester\n");
+            PlayLogTrace("no path supplied; using requester");
         }
         if (PlayPickFile(&app) == RETURN_OK) {
             PlayOpenMovie(&app, (CONST_STRPTR)app.pa_Path);
@@ -2627,9 +3841,8 @@ PlayFromPath(CONST_STRPTR path)
 
     rc = PlayMainLoop(&app);
 
-    PlayLogInfo("done");
     if (PlayDebug) {
-        Printf("DEBUG Play: PlayFromPath returning rc=%ld\n", rc);
+        PlayLogDebug("exit rc=%ld", rc);
     }
     PlayCloseMovie(&app);
     PlayCloseWindow(&app);
@@ -2656,7 +3869,7 @@ PlayFromWB(struct WBStartup *wb)
 
     arg = wb->sm_ArgList;
     if (PlayDebug) {
-        Printf("DEBUG Play: Workbench startup numargs=%ld arglist=%lx\n",
+        PlayLogTrace("Workbench startup numargs=%ld arglist=%lx",
             (ULONG)wb->sm_NumArgs, (ULONG)arg);
     }
     if (arg == NULL || wb->sm_NumArgs < 1) {
@@ -2670,7 +3883,7 @@ PlayFromWB(struct WBStartup *wb)
      */
     if (wb->sm_NumArgs >= 2) {
         if (PlayDebug) {
-            Printf("DEBUG Play: Workbench project lock=%lx name='%s'\n",
+            PlayLogTrace("Workbench project lock=%lx name='%s'",
                 (ULONG)arg[1].wa_Lock,
                 arg[1].wa_Name != NULL ? arg[1].wa_Name : (STRPTR)"");
         }
@@ -2692,7 +3905,7 @@ int
 main(int argc, char **argv)
 {
     struct RDArgs *rdargs;
-    LONG rargs[4];
+    LONG rargs[5];
     UBYTE cliPath[256];
     STRPTR path;
     LONG rc;
@@ -2702,6 +3915,7 @@ main(int argc, char **argv)
     rargs[1] = 0;
     rargs[2] = 0;
     rargs[3] = 0;
+    rargs[4] = 0;
     cliPath[0] = '\0';
     path = NULL;
     rc = RETURN_FAIL;
@@ -2731,8 +3945,10 @@ main(int argc, char **argv)
      *               (0 / non-zero via rargs[2])
      *   STATS=STATISTICS/S - boolean switch, opens the Inspector window
      *               on startup (0 / non-zero via rargs[3])
+     *   TRACE/S   - like DEBUG/S plus per-buffer detail (FFLOG_TRACE)
+     *               (0 / non-zero via rargs[4])
      */
-    rdargs = ReadArgs((STRPTR)"FILE,DEBUG/S,NOPLAY/S,STATS=STATISTICS/S",
+    rdargs = ReadArgs((STRPTR)"FILE,DEBUG/S,NOPLAY/S,STATS=STATISTICS/S,TRACE/S",
         rargs, NULL);
     if (rdargs == NULL) {
         PrintFault(IoErr(), (STRPTR)"Play");
@@ -2741,6 +3957,10 @@ main(int argc, char **argv)
 
     if (rargs[1] != 0) {
         PlayDebug = TRUE;
+    }
+    if (rargs[4] != 0) {
+        PlayDebug = TRUE;
+        PlayLogLevel = FFLOG_TRACE;
     }
     if (rargs[2] != 0) {
         PlayNoPlay = TRUE;
@@ -2755,10 +3975,10 @@ main(int argc, char **argv)
     }
 
     if (PlayDebug) {
-        Printf("DEBUG Play: ReadArgs template"
-            " FILE,DEBUG/S,NOPLAY/S,STATS=STATISTICS/S\n");
-        Printf("DEBUG Play: argc=%ld file='%s' debug=%ld noplay=%ld"
-            " stats=%ld\n",
+        PlayLogTrace("ReadArgs template"
+            " FILE,DEBUG/S,NOPLAY/S,STATS=STATISTICS/S,TRACE/S");
+        PlayLogTrace("argc=%ld file='%s' debug=%ld noplay=%ld"
+            " stats=%ld",
             (ULONG)argc, path != NULL ? path : (STRPTR)"",
             (ULONG)PlayDebug, (ULONG)PlayNoPlay,
             (ULONG)PlayStartWithInspector);

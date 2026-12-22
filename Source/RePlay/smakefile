@@ -1,0 +1,54 @@
+#
+# Source/RePlay/smakefile - RePlay, the ReAction media player
+#
+# Needs fastforward.library (Source/library) and player.gadget
+# (Source/player.gadget) installed at run time; at build time only
+# their headers (INCLUDEDIR=/include and /player.gadget in SCOPTIONS).
+#
+# Amiga path conventions:
+#   /          one level up
+#   foo        relative to current dir (no leading ./ on Amiga)
+#
+
+CC      = sc
+LD      = slink
+TARGET  = RePlay
+
+OBJS    = replay.o replay_gui.o replay_playlist.o
+OBJS    = $(OBJS) replay_info.o replay_prefs.o replay_arexx.o
+
+HDRS    = replay.h replay_strings.h
+HDRS    = $(HDRS) /player.gadget/PlayerGClass.h
+HDRS    = $(HDRS) /player.gadget/PlaybackGClass.h
+HDRS    = $(HDRS) /include/libraries/fastforward.h
+
+all: $(TARGET)
+
+$(TARGET): $(OBJS)
+	$(LD) LIB:c.o $(OBJS) TO $@ LIB LIB:sc.lib LIB:amiga.lib SC SD ND
+
+replay.o: replay.c $(HDRS)
+	$(CC) OBJECTNAME $@ replay.c
+
+replay_gui.o: replay_gui.c $(HDRS)
+	$(CC) OBJECTNAME $@ replay_gui.c
+
+replay_playlist.o: replay_playlist.c $(HDRS)
+	$(CC) OBJECTNAME $@ replay_playlist.c
+
+replay_info.o: replay_info.c $(HDRS)
+	$(CC) OBJECTNAME $@ replay_info.c
+
+replay_prefs.o: replay_prefs.c $(HDRS)
+	$(CC) OBJECTNAME $@ replay_prefs.c
+
+replay_arexx.o: replay_arexx.c $(HDRS)
+	$(CC) OBJECTNAME $@ replay_arexx.c
+
+install:
+	Copy $(TARGET) //SYS/Utilities/
+	Copy RePlay.info //SYS/Utilities/
+
+clean:
+	delete force quiet $(OBJS)
+	delete force quiet $(TARGET)

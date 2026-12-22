@@ -1,0 +1,38 @@
+#
+# Source/test_prg/smakefile - TestFastForward harness.
+#
+# Modelled on SDK/CLib37x/source/test_prg/smakefile: one explicit compile
+# rule, one slink rule, copy the resulting binary into //bin so a normal
+# `Run TestFastForward` from the project root picks it up.
+#
+# fastforward.library must be installed in LIBS: (or copied to //LIBS by
+# the parent smakefile) before running this harness; the executable
+# OpenLibrary()'s it at runtime, it does not link against any of the
+# library objects directly.
+#
+
+CC      = sc
+LD      = slink
+
+TARGET  = TestFastForward
+
+all: $(TARGET) abi_selftest
+
+$(TARGET): $(TARGET).o
+	$(LD) LIB:c.o $(TARGET).o TO $(TARGET) LIB LIB:sc.lib LIB:amiga.lib SC SD ND
+
+$(TARGET).o: $(TARGET).c
+	$(CC) $(TARGET).c
+
+abi_selftest: abi_selftest.o
+	$(LD) LIB:c.o abi_selftest.o TO abi_selftest LIB LIB:sc.lib LIB:amiga.lib SC SD ND
+
+# abi_tags.h is generated on the host: python3 tools/genselftest.py
+abi_selftest.o: abi_selftest.c abi_tags.h
+	$(CC) abi_selftest.c
+
+clean:
+	-Delete force quiet $(TARGET).o
+	-Delete force quiet $(TARGET)
+	-Delete force quiet $(TARGET).info
+	-Delete force quiet abi_selftest.o abi_selftest

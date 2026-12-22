@@ -1,0 +1,71 @@
+##
+##	smakefile - player.gadget BOOPSI class library
+##
+
+PROJ = PlayerTest
+CLASS = player.gadget
+
+OSVER = OS30_ONLY
+
+CLASSLIBVERSION  = 1
+CLASSLIBREVISION = 0
+
+PROJOBJS = PlayerTest.o
+CLASSOBJS = ClassLib.o PlayerGClass.o PlaybackGClass.o
+FFHDR = /include/libraries/fastforward.h
+FFPLUGINHDR = /include/libraries/ffplugin.h
+
+all: $(PROJ) $(CLASS)
+
+clean:
+	-Delete $(PROJ) $(CLASS) $(CLASSOBJS) $(PROJOBJS) 
+
+COMMON_CFLAGS = PARAMETERS=REGISTERS STRINGMERGE \
+	NOSTACKCHECK NOCHECKABORT NOICONS NOVERSION NOLINK \
+	DATA=NEAR CODE=NEAR STRSECT=CODE DEF=$(OSVER) \
+	INCLUDEDIR=/include
+
+OPT_CFLAGS = OPTIMIZE OPTTIME OPTSCHEDULER OPTINLINELOCAL \
+	OPTRDEPTH=4 OPTDEPTH=4 OPTCOMP=8
+
+CFLAGS = $(COMMON_CFLAGS) $(OPT_CFLAGS)
+LFLAGS = NODEBUG SMALLCODE SMALLDATA NOALVS NOICONS
+
+$(PROJ).gst: gst.c PlayerGClass.h PlaybackGClass.h $(FFHDR) $(FFPLUGINHDR)
+	$(CC) FROM gst.c NOOBJNAME $(CFLAGS) \
+	 DEF=INTUI_V36_NAMES_ONLY DEF=__USE_SYSBASE \
+	 DEF=CLIB_ALIB_PROTOS_H
+
+ClassLib.o:       ClassLib.c       $(PROJ).gst
+PlayerGClass.o:   PlayerGClass.c   PlayerGClass.h PlaybackGClass.h $(FFHDR) $(FFPLUGINHDR) 
+PlaybackGClass.o: PlaybackGClass.c PlayerGClass.h PlaybackGClass.h $(FFHDR) 
+PlayerTest.o:     PlayerTest.c     PlayerGClass.h PlaybackGClass.h $(FFHDR)
+##
+## PlayerTest links against fastforward.library LVOs (OpenLibrary,
+## SetFFLogLevel) so it must also bring in amiga.lib to resolve the
+## library stub - already done by the link rule below. The header
+## dependency above guarantees that bumping the FF API recompiles
+## PlayerTest along with the rest of the project.
+##
+
+##
+## PlayerTest is a CLI executable. It MUST be linked with LIB:c.o so the
+## SAS/C startup runs, populates argc/argv from the Shell command line
+## and calls main(). 
+##
+$(PROJ): $(PROJOBJS)
+	$(LD) LIB:c.o $(PROJOBJS) TO $@ \
+		LIB LIB:sc.lib LIB:amiga.lib $(LFLAGS)
+
+##
+## player.gadget is a BOOPSI class shared library: NO LIB:c.o. Its entry
+## point is the ROMTag and the LVOs are reached through the FuncTab in
+## ClassLib.c. 
+##
+$(CLASS): $(CLASSOBJS)
+	$(LD) FROM $(CLASSOBJS) TO $@ \
+		LIB LIB:sc.lib LIB:amiga.lib SC SD ND $(LFLAGS)
+	@Avail Flush >NIL:
+
+install: $(CLASS)
+	-Copy $(CLASS) //SYS/Classes/Gadgets/
