@@ -1,0 +1,483 @@
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/CNG.c libopus/CNG.c
+--- libopus/CNG.c	2026-12-22 18:52:10
++++ libopus/CNG.c	2026-12-21 22:14:07
+@@ -173,7 +173,16 @@
+             CNG_sig_Q14[ MAX_LPC_ORDER + i ] = silk_ADD_SAT32( CNG_sig_Q14[ MAX_LPC_ORDER + i ], silk_LSHIFT_SAT32( LPC_pred_Q10, 4 ) );
+ 
+             /* Scale with Gain and add to input signal */
++#ifdef FF_OPUS_GLUE
++            /* FastForward: split so SAS/C's macro expansion stays short */
++            {
++                opus_int32 ff_t = silk_SMULWW( CNG_sig_Q14[ MAX_LPC_ORDER + i ], gain_Q10 );
++                ff_t = silk_SAT16( silk_RSHIFT_ROUND( ff_t, 8 ) );
++                frame[ i ] = (opus_int16)silk_ADD_SAT16( frame[ i ], ff_t );
++            }
++#else
+             frame[ i ] = (opus_int16)silk_ADD_SAT16( frame[ i ], silk_SAT16( silk_RSHIFT_ROUND( silk_SMULWW( CNG_sig_Q14[ MAX_LPC_ORDER + i ], gain_Q10 ), 8 ) ) );
++#endif
+ 
+         }
+         silk_memcpy( psCNG->CNG_synth_state, &CNG_sig_Q14[ length ], MAX_LPC_ORDER * sizeof( opus_int32 ) );
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/Inlines.h libopus/Inlines.h
+--- libopus/Inlines.h	2026-12-22 18:52:10
++++ libopus/Inlines.h	2026-12-20 22:01:25
+@@ -37,6 +37,7 @@
+ {
+ #endif
+ 
++#ifndef FF_OPUS_GLUE /* FastForward: encoder only, 64-bit argument */
+ /* count leading zeros of opus_int64 */
+ static OPUS_INLINE opus_int32 silk_CLZ64( opus_int64 in )
+ {
+@@ -51,6 +52,7 @@
+         return silk_CLZ32( in_upper );
+     }
+ }
++#endif
+ 
+ /* get number of leading zeros and fractional part (the bits right after the leading one */
+ static OPUS_INLINE void silk_CLZ_FRAC(
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/LPC_inv_pred_gain.c libopus/LPC_inv_pred_gain.c
+--- libopus/LPC_inv_pred_gain.c	2026-12-22 18:52:10
++++ libopus/LPC_inv_pred_gain.c	2026-12-20 22:01:25
+@@ -35,7 +35,12 @@
+ #define QA                          24
+ #define A_LIMIT                     SILK_FIX_CONST( 0.99975, QA )
+ 
++#ifdef FF_OPUS_GLUE
++/* FastForward: 32-bit silk_RSHIFT_ROUND64(silk_SMULL()) */
++#define MUL32_FRAC_Q(a32, b32, Q)   ff_silk_smull_rshift_round((a32), (b32), (Q), 0)
++#else
+ #define MUL32_FRAC_Q(a32, b32, Q)   ((opus_int32)(silk_RSHIFT_ROUND64(silk_SMULL(a32, b32), Q)))
++#endif
+ 
+ /* Compute inverse of LPC prediction gain, and                          */
+ /* test if LPC coefficients are stable (all poles within unit circle)   */
+@@ -77,6 +82,25 @@
+ 
+         /* Update AR coefficient */
+         for( n = 0; n < (k + 1) >> 1; n++ ) {
++#ifdef FF_OPUS_GLUE
++            /* FastForward: same overflow test without a 64-bit type */
++            int fits;
++            opus_int32 tmp32;
++            tmp1 = A_QA[ n ];
++            tmp2 = A_QA[ k - n - 1 ];
++            tmp32 = ff_silk_smull_rshift_round( silk_SUB_SAT32(tmp1,
++                  MUL32_FRAC_Q( tmp2, rc_Q31, 31 ) ), rc_mult2, mult2Q, &fits );
++            if( !fits ) {
++               return 0;
++            }
++            A_QA[ n ] = tmp32;
++            tmp32 = ff_silk_smull_rshift_round( silk_SUB_SAT32(tmp2,
++                  MUL32_FRAC_Q( tmp1, rc_Q31, 31 ) ), rc_mult2, mult2Q, &fits );
++            if( !fits ) {
++               return 0;
++            }
++            A_QA[ k - n - 1 ] = tmp32;
++#else
+             opus_int64 tmp64;
+             tmp1 = A_QA[ n ];
+             tmp2 = A_QA[ k - n - 1 ];
+@@ -92,6 +116,7 @@
+                return 0;
+             }
+             A_QA[ k - n - 1 ] = ( opus_int32 )tmp64;
++#endif
+         }
+     }
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/NLSF2A.c libopus/NLSF2A.c
+--- libopus/NLSF2A.c	2026-12-22 18:52:10
++++ libopus/NLSF2A.c	2026-12-20 22:01:25
+@@ -54,10 +54,18 @@
+     out[1] = -cLSF[0];
+     for( k = 1; k < dd; k++ ) {
+         ftmp = cLSF[2*k];            /* QA*/
++#ifdef FF_OPUS_GLUE
++        /* FastForward: 32-bit silk_RSHIFT_ROUND64(silk_SMULL()) */
++        out[k+1] = silk_LSHIFT( out[k-1], 1 ) - ff_silk_smull_rshift_round( ftmp, out[k], QA, 0 );
++        for( n = k; n > 1; n-- ) {
++            out[n] += out[n-2] - ff_silk_smull_rshift_round( ftmp, out[n-1], QA, 0 );
++        }
++#else
+         out[k+1] = silk_LSHIFT( out[k-1], 1 ) - (opus_int32)silk_RSHIFT_ROUND64( silk_SMULL( ftmp, out[k] ), QA );
+         for( n = k; n > 1; n-- ) {
+             out[n] += out[n-2] - (opus_int32)silk_RSHIFT_ROUND64( silk_SMULL( ftmp, out[n-1] ), QA );
+         }
++#endif
+         out[1] -= ftmp;
+     }
+ }
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/PLC.c libopus/PLC.c
+--- libopus/PLC.c	2026-12-22 18:52:10
++++ libopus/PLC.c	2026-12-21 22:14:07
+@@ -371,7 +371,16 @@
+                                             silk_LSHIFT_SAT32( LPC_pred_Q10, 4 ));
+ 
+         /* Scale with Gain */
++#ifdef FF_OPUS_GLUE
++        /* FastForward: split so SAS/C's macro expansion stays short */
++        {
++            opus_int32 ff_t = silk_SMULWW( sLPC_Q14_ptr[ MAX_LPC_ORDER + i ], prevGain_Q10[ 1 ] );
++            ff_t = silk_RSHIFT_ROUND( ff_t, 8 );
++            frame[ i ] = (opus_int16)silk_SAT16( silk_SAT16( ff_t ) );
++        }
++#else
+         frame[ i ] = (opus_int16)silk_SAT16( silk_SAT16( silk_RSHIFT_ROUND( silk_SMULWW( sLPC_Q14_ptr[ MAX_LPC_ORDER + i ], prevGain_Q10[ 1 ] ), 8 ) ) );
++#endif
+     }
+ 
+     /* Save LPC state */
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/SigProc_FIX.h libopus/SigProc_FIX.h
+--- libopus/SigProc_FIX.h	2026-12-22 18:52:10
++++ libopus/SigProc_FIX.h	2026-12-20 22:01:25
+@@ -381,11 +381,13 @@
+     const opus_int              len                 /*    I vector lengths                                              */
+ );
+ 
++#ifndef FF_OPUS_GLUE /* FastForward: encoder only, 64-bit result */
+ opus_int64 silk_inner_prod16_aligned_64_c(
+     const opus_int16            *inVec1,            /*    I input vector 1                                              */
+     const opus_int16            *inVec2,            /*    I input vector 2                                              */
+     const opus_int              len                 /*    I vector lengths                                              */
+ );
++#endif
+ 
+ /********************************************************************/
+ /*                                MACROS                            */
+@@ -540,7 +542,12 @@
+ #define silk_max(a, b)                      (((a) > (b)) ? (a) : (b))
+ 
+ /* Macro to convert floating-point constants to fixed-point */
++#ifdef FF_OPUS_GLUE
++/* FastForward: same value, 2^Q built from two 32-bit shifts */
++#define SILK_FIX_CONST( C, Q )              ((opus_int32)((C) * ((double)(1L << ((Q) >> 1)) * (double)(1L << ((Q) - ((Q) >> 1)))) + 0.5))
++#else
+ #define SILK_FIX_CONST( C, Q )              ((opus_int32)((C) * ((opus_int64)1 << (Q)) + 0.5))
++#endif
+ 
+ /* silk_min() versions with typecast in the function call */
+ static OPUS_INLINE opus_int silk_min_int(opus_int a, opus_int b)
+@@ -555,10 +562,12 @@
+ {
+     return (((a) < (b)) ? (a) : (b));
+ }
++#ifndef FF_OPUS_GLUE /* FastForward: unused by the decoder */
+ static OPUS_INLINE opus_int64 silk_min_64(opus_int64 a, opus_int64 b)
+ {
+     return (((a) < (b)) ? (a) : (b));
+ }
++#endif
+ 
+ /* silk_min() versions with typecast in the function call */
+ static OPUS_INLINE opus_int silk_max_int(opus_int a, opus_int b)
+@@ -573,10 +582,12 @@
+ {
+     return (((a) > (b)) ? (a) : (b));
+ }
++#ifndef FF_OPUS_GLUE /* FastForward: unused by the decoder */
+ static OPUS_INLINE opus_int64 silk_max_64(opus_int64 a, opus_int64 b)
+ {
+     return (((a) > (b)) ? (a) : (b));
+ }
++#endif
+ 
+ #define silk_LIMIT( a, limit1, limit2)      ((limit1) > (limit2) ? ((a) > (limit1) ? (limit1) : ((a) < (limit2) ? (limit2) : (a))) \
+                                                                  : ((a) > (limit2) ? (limit2) : ((a) < (limit1) ? (limit1) : (a))))
+@@ -607,7 +618,13 @@
+           ARMv3M+      3 instruction cycles. use SMULL and ignore LSB registers.(except xM)*/
+ /*#define silk_SMMUL(a32, b32)                (opus_int32)silk_RSHIFT(silk_SMLAL(silk_SMULWB((a32), (b32)), (a32), silk_RSHIFT_ROUND((b32), 16)), 16)*/
+ /* the following seems faster on x86 */
++#ifdef FF_OPUS_GLUE
++/* FastForward: 32-bit implementation (ff_opus64.c), bit-exact */
++#include "ff_opus64.h"
++#define silk_SMMUL(a32, b32)                ff_silk_smmul((a32), (b32))
++#else
+ #define silk_SMMUL(a32, b32)                (opus_int32)silk_RSHIFT64(silk_SMULL((a32), (b32)), 32)
++#endif
+ 
+ #if !defined(OPUS_X86_MAY_HAVE_SSE4_1)
+ #define silk_burg_modified(res_nrg, res_nrg_Q, A_Q16, x, minInvGain_Q30, subfr_length, nb_subfr, D, arch) \
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/arch.h libopus/arch.h
+--- libopus/arch.h	2026-12-22 18:52:10
++++ libopus/arch.h	2026-12-20 22:01:25
+@@ -106,7 +106,8 @@
+ /* Set this if opus_int64 is a native type of the CPU. */
+ /* Assume that all LP64 architectures have fast 64-bit types; also x86_64
+    (which can be ILP32 for x32) and Win64 (which is LLP64). */
+-#if defined(__x86_64__) || defined(__LP64__) || defined(_WIN64)
++/* FastForward: FF_OPUS_GLUE builds never use 64-bit integers. */
++#if !defined(FF_OPUS_GLUE) && (defined(__x86_64__) || defined(__LP64__) || defined(_WIN64))
+ #define OPUS_FAST_INT64 1
+ #else
+ #define OPUS_FAST_INT64 0
+@@ -118,7 +119,9 @@
+ 
+ typedef opus_int16 opus_val16;
+ typedef opus_int32 opus_val32;
++#ifndef FF_OPUS_GLUE /* FastForward: encoder-only type */
+ typedef opus_int64 opus_val64;
++#endif
+ 
+ typedef opus_val32 celt_sig;
+ typedef opus_val16 celt_norm;
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/config.h libopus/config.h
+--- libopus/config.h	1970-01-01 01:00:00
++++ libopus/config.h	2026-12-20 22:05:01
+@@ -0,0 +1,41 @@
++/*
++ * config.h - FastForward build configuration for the vendored,
++ * decoder-only libopus 1.3.1 (not part of upstream; see
++ * FASTFORWARD_CHANGES.md). Compile with HAVE_CONFIG_H defined.
++ *
++ * Fixed-point decoder, no float API, generic C only. Scratch memory
++ * comes from libopus' NONTHREADSAFE_PSEUDOSTACK (one global block,
++ * no VLAs / alloca), which opus.codec owns and serialises.
++ *
++ * FF_OPUS_GLUE selects the FastForward paths: allocation through
++ * ff_opus_alloc / ff_opus_free (ff_opus_glue.h, supplied by the
++ * plugin) and the 32-bit replacements for libopus' 64-bit integer
++ * arithmetic (ff_opus64.c). __SASC turns it on; host test builds
++ * define it on the command line so they take the same code.
++ */
++#ifndef FF_OPUS_CONFIG_H
++#define FF_OPUS_CONFIG_H
++
++#define OPUS_BUILD 1
++#define FIXED_POINT 1
++#define DISABLE_FLOAT_API 1
++#define NONTHREADSAFE_PSEUDOSTACK 1
++
++#ifdef __SASC
++#ifndef FF_OPUS_GLUE
++#define FF_OPUS_GLUE 1
++#endif
++#endif
++
++#ifdef FF_OPUS_GLUE
++#include "ff_opus_glue.h"
++#define GLOBAL_STACK_SIZE FF_OPUS_SCRATCH_SIZE
++#define OVERRIDE_OPUS_ALLOC 1
++#define OVERRIDE_OPUS_ALLOC_SCRATCH 1
++#define OVERRIDE_OPUS_FREE 1
++#define opus_alloc(n) ff_opus_alloc((unsigned long)(n))
++#define opus_alloc_scratch(n) ff_opus_alloc((unsigned long)(n))
++#define opus_free(p) ff_opus_free(p)
++#endif
++
++#endif /* FF_OPUS_CONFIG_H */
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/decode_core.c libopus/decode_core.c
+--- libopus/decode_core.c	2026-12-22 18:52:10
++++ libopus/decode_core.c	2026-12-21 22:14:07
+@@ -222,7 +222,15 @@
+             sLPC_Q14[ MAX_LPC_ORDER + i ] = silk_ADD_SAT32( pres_Q14[ i ], silk_LSHIFT_SAT32( LPC_pred_Q10, 4 ) );
+ 
+             /* Scale with gain */
++#ifdef FF_OPUS_GLUE
++            /* FastForward: split so SAS/C's macro expansion stays short */
++            {
++                opus_int32 ff_t = silk_SMULWW( sLPC_Q14[ MAX_LPC_ORDER + i ], Gain_Q10 );
++                pxq[ i ] = (opus_int16)silk_SAT16( silk_RSHIFT_ROUND( ff_t, 8 ) );
++            }
++#else
+             pxq[ i ] = (opus_int16)silk_SAT16( silk_RSHIFT_ROUND( silk_SMULWW( sLPC_Q14[ MAX_LPC_ORDER + i ], Gain_Q10 ), 8 ) );
++#endif
+         }
+ 
+         /* Update LPC filter state */
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/ff_opus64.c libopus/ff_opus64.c
+--- libopus/ff_opus64.c	1970-01-01 01:00:00
++++ libopus/ff_opus64.c	2026-12-20 22:01:25
+@@ -0,0 +1,99 @@
++/*
++ * ff_opus64.c - FastForward: 32-bit implementation of the 64-bit
++ * products used by the libopus SILK decoder (see ff_opus64.h).
++ * Not part of upstream libopus; see FASTFORWARD_CHANGES.md.
++ *
++ * A 64-bit two's complement value is held as hi (top 32 bits) and
++ * lo (bottom 32 bits). The 32x32 product is built from four 16x16
++ * partial products of the magnitudes, then negated if needed.
++ */
++#ifdef HAVE_CONFIG_H
++#include "config.h"
++#endif
++
++#include "ff_opus64.h"
++
++static void
++ff_smull(opus_int32 a, opus_int32 b, opus_uint32 *hi, opus_uint32 *lo)
++{
++    opus_uint32 ua, ub, ll, lh, hl, hh, mid, mc, l, h;
++    int neg;
++
++    neg = 0;
++    ua = (opus_uint32)a;
++    ub = (opus_uint32)b;
++    if (a < 0) {
++        ua = 0U - ua;
++        neg = 1;
++    }
++    if (b < 0) {
++        ub = 0U - ub;
++        neg ^= 1;
++    }
++    ll = (opus_uint32)(opus_uint16)(ua & 0xFFFFU) * (opus_uint16)(ub & 0xFFFFU);
++    lh = (opus_uint32)(opus_uint16)(ua & 0xFFFFU) * (opus_uint16)(ub >> 16);
++    hl = (opus_uint32)(opus_uint16)(ua >> 16) * (opus_uint16)(ub & 0xFFFFU);
++    hh = (opus_uint32)(opus_uint16)(ua >> 16) * (opus_uint16)(ub >> 16);
++    mid = lh + hl;
++    mc = (mid < lh) ? 0x10000U : 0U;
++    l = ll + (mid << 16);
++    h = hh + (mid >> 16) + mc + ((l < ll) ? 1U : 0U);
++    if (neg) {
++        l = ~l + 1U;
++        h = ~h + ((l == 0U) ? 1U : 0U);
++    }
++    *hi = h;
++    *lo = l;
++}
++
++opus_int32
++ff_silk_smmul(opus_int32 a, opus_int32 b)
++{
++    opus_uint32 hi, lo;
++
++    ff_smull(a, b, &hi, &lo);
++    return (opus_int32)hi;
++}
++
++/* Arithmetic shift right of hi:lo by s, 0 <= s <= 63. */
++static void
++ff_asr64(opus_uint32 *hi, opus_uint32 *lo, int s)
++{
++    opus_uint32 h, l, sign;
++
++    h = *hi;
++    l = *lo;
++    sign = (h & 0x80000000U) ? 0xFFFFFFFFU : 0U;
++    if (s == 0) {
++        return;
++    }
++    if (s < 32) {
++        l = (l >> s) | (h << (32 - s));
++        h = (h >> s) | (sign << (32 - s));
++    } else {
++        l = (s == 32) ? h : ((h >> (s - 32)) | (sign << (64 - s)));
++        h = sign;
++    }
++    *hi = h;
++    *lo = l;
++}
++
++opus_int32
++ff_silk_smull_rshift_round(opus_int32 a, opus_int32 b, int shift, int *fits)
++{
++    opus_uint32 hi, lo;
++
++    ff_smull(a, b, &hi, &lo);
++    /* (((x >> (shift - 1)) + 1) >> 1); equal to upstream's shift == 1
++     * special case ((x >> 1) + (x & 1)) for every x. */
++    ff_asr64(&hi, &lo, shift - 1);
++    lo += 1U;
++    if (lo == 0U) {
++        hi += 1U;
++    }
++    ff_asr64(&hi, &lo, 1);
++    if (fits != 0) {
++        *fits = (hi == ((lo & 0x80000000U) ? 0xFFFFFFFFU : 0U));
++    }
++    return (opus_int32)lo;
++}
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/ff_opus64.h libopus/ff_opus64.h
+--- libopus/ff_opus64.h	1970-01-01 01:00:00
++++ libopus/ff_opus64.h	2026-12-20 22:00:58
+@@ -0,0 +1,24 @@
++/*
++ * ff_opus64.h - FastForward: 32-bit replacements for the few 64-bit
++ * integer operations the libopus SILK decoder uses (silk_SMULL with
++ * silk_RSHIFT_ROUND64, and silk_SMMUL). SAS/C 6.58 has no 64-bit
++ * integer type. Results are bit-exact with the 64-bit originals.
++ * Not part of upstream libopus; see FASTFORWARD_CHANGES.md.
++ */
++#ifndef FF_OPUS64_H
++#define FF_OPUS64_H
++
++#include "opus_types.h"
++
++/* (opus_int32)((a * b) >> 32), the top word of the 64-bit product. */
++opus_int32 ff_silk_smmul(opus_int32 a, opus_int32 b);
++
++/*
++ * silk_RSHIFT_ROUND64(silk_SMULL(a, b), shift) for 1 <= shift <= 63.
++ * Returns the low 32 bits of the result. When fits is not NULL it is
++ * set to 1 if the result lies in the opus_int32 range, else 0.
++ */
++opus_int32 ff_silk_smull_rshift_round(opus_int32 a, opus_int32 b,
++    int shift, int *fits);
++
++#endif /* FF_OPUS64_H */
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/ff_opus_glue.h libopus/ff_opus_glue.h
+--- libopus/ff_opus_glue.h	1970-01-01 01:00:00
++++ libopus/ff_opus_glue.h	2026-12-20 22:05:01
+@@ -0,0 +1,29 @@
++/*
++ * ff_opus_glue.h - FastForward: contract between the vendored libopus
++ * decoder and opus.codec (not part of upstream libopus; see
++ * FASTFORWARD_CHANGES.md).
++ *
++ * The plugin supplies the allocator (a LoadSeg plugin has no malloc)
++ * and owns libopus' NONTHREADSAFE_PSEUDOSTACK scratch block: it
++ * allocates FF_OPUS_SCRATCH_SIZE bytes into scratch_ptr/global_stack
++ * before the first decode, serialises every libopus call, and frees
++ * the block when its last instance closes.
++ */
++#ifndef FF_OPUS_GLUE_H
++#define FF_OPUS_GLUE_H
++
++/*
++ * Measured decoder peak is about 9 KB, plus 4 * frame_size bytes for
++ * a multistream (surround) packet of up to 120 ms. Upstream sizes the
++ * pseudostack for the encoder (120000).
++ */
++#define FF_OPUS_SCRATCH_SIZE 48000
++
++void *ff_opus_alloc(unsigned long size);
++void ff_opus_free(void *ptr);
++
++/* Defined in celt.c (stack_alloc.h, NONTHREADSAFE_PSEUDOSTACK). */
++extern char *global_stack;
++extern char *scratch_ptr;
++
++#endif /* FF_OPUS_GLUE_H */
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/opus_defines.h libopus/opus_defines.h
+--- libopus/opus_defines.h	2026-12-22 18:52:10
++++ libopus/opus_defines.h	2026-12-20 22:01:25
+@@ -103,6 +103,8 @@
+ #  define OPUS_INLINE __inline__
+ # elif (defined(_MSC_VER))
+ #  define OPUS_INLINE __inline
++# elif defined(__SASC) /* FastForward: SAS/C 6 inline keyword */
++#  define OPUS_INLINE __inline
+ # else
+ #  define OPUS_INLINE
+ # endif
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libopus/opus_types.h libopus/opus_types.h
+--- libopus/opus_types.h	2026-12-22 18:52:10
++++ libopus/opus_types.h	2026-12-20 22:01:25
+@@ -34,11 +34,15 @@
+ #define OPUS_TYPES_H
+ 
+ #define opus_int         int                     /* used for counters etc; at least 16 bits */
++#ifndef FF_OPUS_GLUE /* FastForward: no 64-bit type under SAS/C */
+ #define opus_int64       long long
++#endif
+ #define opus_int8        signed char
+ 
+ #define opus_uint        unsigned int            /* used for counters etc; at least 16 bits */
++#ifndef FF_OPUS_GLUE /* FastForward */
+ #define opus_uint64      unsigned long long
++#endif
+ #define opus_uint8       unsigned char
+ 
+ /* Use the real stdint.h if it's there (taken from Paul Hsieh's pstdint.h) */

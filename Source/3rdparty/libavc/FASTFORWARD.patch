@@ -1,0 +1,1713 @@
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ff_avc_glue.h libavc/common/ff_avc_glue.h
+--- libavc/common/ff_avc_glue.h	1970-01-01 01:00:00
++++ libavc/common/ff_avc_glue.h	2026-12-20 18:27:47
+@@ -0,0 +1,53 @@
++/*
++ * ff_avc_glue.h - FastForward / SAS/C environment for the libavc H.264
++ * decoder (h264video.codec).
++ *
++ * ih264_typedefs.h includes this file in place of <stdint.h>. Under
++ * __SASC it defines FF_AVC_GLUE and provides what SAS/C 6.58 lacks:
++ *
++ *  - <stdint.h>: fixed-width integer typedefs and limits. SAS/C has no
++ *    64-bit integer type, so int64_t / uint64_t are 32 bits here. libavc
++ *    uses WORD64 only to guard 32-bit sums and differences against
++ *    overflow on corrupt streams (POC arithmetic, parsed parameter
++ *    ranges); valid streams stay well inside 32 bits;
++ *  - variadic debug macros, which C89 does not have, are defined away
++ *    by the headers that declare them when FF_AVC_GLUE is set.
++ *
++ * Define FF_AVC_GLUE on a host compiler to exercise this path there.
++ *
++ * This file is part of the libavc port and is distributed under the
++ * Apache License 2.0, like libavc.
++ */
++
++#ifndef FF_AVC_GLUE_H
++#define FF_AVC_GLUE_H
++
++#ifdef __SASC
++#ifndef FF_AVC_GLUE
++#define FF_AVC_GLUE 1
++#endif
++typedef signed char     int8_t;
++typedef unsigned char   uint8_t;
++typedef signed short    int16_t;
++typedef unsigned short  uint16_t;
++typedef signed long     int32_t;
++typedef unsigned long   uint32_t;
++typedef signed long     int64_t;    /* 32 bits: see above */
++typedef unsigned long   uint64_t;
++typedef signed long     intptr_t;
++typedef unsigned long   uintptr_t;
++
++#define INT8_MIN    (-128)
++#define INT8_MAX    127
++#define UINT8_MAX   255
++#define INT16_MIN   (-32767 - 1)
++#define INT16_MAX   32767
++#define UINT16_MAX  65535
++#define INT32_MIN   (-2147483647L - 1)
++#define INT32_MAX   2147483647L
++#define UINT32_MAX  0xFFFFFFFFUL
++#else
++#include <stdint.h>
++#endif
++
++#endif /* FF_AVC_GLUE_H */
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ff_avc_kabi.h libavc/common/ff_avc_kabi.h
+--- libavc/common/ff_avc_kabi.h	1970-01-01 01:00:00
++++ libavc/common/ff_avc_kabi.h	2026-12-21 22:25:00
+@@ -0,0 +1,66 @@
++/*
++ * ff_avc_kabi.h - the contract between ff_avcdec_warp.c (68k, the
++ * wasm/h264video.codec build) and the libavc Wasm kernel
++ * (Source/wasm/avc/avc_kernel.c, built into avc.wasm).
++ *
++ * Only #defines, so SAS/C and clang both read it. Every multi-byte
++ * value the two sides share in a buffer is big-endian (the 68k's
++ * order); the kernel converts with warpkernel.h's helpers. I420 picture
++ * bytes need no conversion.
++ *
++ * Exports (one decoder per Wasm context, so no handle is passed):
++ *
++ *   avc_create()                          -> FFAVC_OK, FFAVC_NOMEM or
++ *                                            FFAVC_ERROR
++ *   avc_decode(data, len, out, outlen,    -> FFAVC_OK / FFAVC_ERROR /
++ *              ts_in, info)                  FFAVCK_NOINIT
++ *       data  WAB_IN     the Annex B bytes (NULL when len is 0)
++ *       out   WAB_INOUT  the caller's I420 frame buffer, outlen bytes
++ *                        (NULL until the picture size is known).
++ *                        INOUT, not OUT: OUT would clear a whole frame
++ *                        before every call.
++ *       info  WAB_INOUT  FFAVCK_INFO bytes, filled in by the call
++ *   avc_frame_size()                      -> bytes of one I420 picture
++ *   avc_set_skip(mode)                    FFAVC_SKIP_*
++ *   avc_set_degrade(mode)                 FFAVC_DEGRADE_*
++ *   avc_flush()
++ *   avc_reset()
++ *   avc_destroy()
++ *   avc_heap_peak()                       -> kernel heap high-water mark
++ *                                            (bytes; diagnostics)
++ *
++ * Written for FastForward; Apache License 2.0, like libavc.
++ */
++
++#ifndef FF_AVC_KABI_H
++#define FF_AVC_KABI_H
++
++/* avc_decode's info block (WAB_INOUT, FFAVCK_INFO bytes, ULONGs) */
++#define FFAVCK_INFO         32
++#define FFAVCK_I_CONSUMED   0       /* bytes of data used */
++#define FFAVCK_I_GOT        4       /* 1 if a picture was written to out */
++#define FFAVCK_I_WIDTH      8       /* ffavc_t u4_width */
++#define FFAVCK_I_HEIGHT     12      /* ffavc_t u4_height */
++#define FFAVCK_I_HDRDONE    16      /* ffavc_t u4_header_done */
++#define FFAVCK_I_LASTERR    20      /* ffavc_t u4_last_error */
++#define FFAVCK_I_TSOUT      24      /* ffavc_t u4_ts_out */
++#define FFAVCK_I_STATUS     28      /* FFAVCK_ST_* */
++
++#define FFAVCK_ST_NOMEM     0x0001  /* the kernel's heap could not grow */
++
++/* Results besides FFAVC_OK / FFAVC_ERROR / FFAVC_NOMEM (ff_avcdec.h) */
++#define FFAVCK_NOINIT       (-100)  /* avc_create was not called or failed */
++
++/*
++ * Linear memory cap for one decoder (WA_MaxPages, 64 KB pages). The
++ * heap grows only as libavc asks for it: 13-16 MB for SD streams
++ * (libavc sizes its picture and motion-vector pools from the stream's
++ * level), several times that for 1080p. NOTE: warp.library V50 (native,
++ * WinUAE and FS-UAE builds alike) only lets WA_MaxPages lower its
++ * default cap of 256 pages (16 MiB), so today this has no effect and
++ * streams above about 704x464 run out of memory. See
++ * Docs/WASM_BUILDS.md.
++ */
++#define FFAVCK_MAXPAGES     4096
++
++#endif /* FF_AVC_KABI_H */
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ff_avc_libc.c libavc/common/ff_avc_libc.c
+--- libavc/common/ff_avc_libc.c	1970-01-01 01:00:00
++++ libavc/common/ff_avc_libc.c	2026-12-20 18:51:31
+@@ -0,0 +1,42 @@
++/*
++ * ff_avc_libc.c - C library pieces libavc needs in a LoadSeg plugin.
++ *
++ * memcpy/memset/memmove/strlen/strcpy/abs come from sc.lib, which has
++ * standalone versions. qsort is provided here so nothing pulls in the
++ * C startup code; libavc only sorts short reference-picture lists
++ * (ih264d_process_pslice.c / ih264d_process_bslice.c), so an insertion
++ * sort is plenty.
++ *
++ * Written for FastForward; Apache License 2.0, like libavc.
++ */
++
++#include <stddef.h>
++#include <string.h>
++
++#if defined(__SASC) || defined(FF_AVC_GLUE)
++
++void qsort(void *base, size_t nmemb, size_t size,
++           int (*cmp)(const void *, const void *))
++{
++    unsigned char tmp[64];
++    unsigned char *b;
++    size_t i;
++    size_t j;
++
++    if(base == NULL || nmemb < 2 || size == 0 || size > sizeof(tmp))
++        return;
++    b = (unsigned char *)base;
++    for(i = 1; i < nmemb; i++)
++    {
++        memcpy(tmp, b + i * size, size);
++        j = i;
++        while(j > 0 && cmp(b + (j - 1) * size, tmp) > 0)
++        {
++            memcpy(b + j * size, b + (j - 1) * size, size);
++            j--;
++        }
++        memcpy(b + j * size, tmp, size);
++    }
++}
++
++#endif
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ff_avcdec.c libavc/common/ff_avcdec.c
+--- libavc/common/ff_avcdec.c	1970-01-01 01:00:00
++++ libavc/common/ff_avcdec.c	2026-12-20 19:47:46
+@@ -0,0 +1,331 @@
++/*
++ * ff_avcdec.c - see ff_avcdec.h.
++ *
++ * Written for FastForward; distributed under the Apache License 2.0,
++ * like libavc.
++ */
++
++#include <string.h>
++
++#include "ih264_typedefs.h"
++#include "iv.h"
++#include "ivd.h"
++#include "ih264d.h"
++#include "ff_avcdec.h"
++
++/*
++ * libavc allocates through pf_aligned_alloc with alignments up to 128.
++ * Each block is over-allocated by 16 + alignment bytes; just below the
++ * returned pointer sit the raw pointer and the raw size. unsigned long
++ * holds a pointer on SAS/C (32-bit) and on LP64 hosts alike.
++ */
++#define FFAVC_HDR 16
++
++static void *ffavc_aligned_alloc(void *pv_mem_ctxt, WORD32 alignment,
++                                 WORD32 size)
++{
++    ffavc_t *ps = (ffavc_t *)pv_mem_ctxt;
++    UWORD32 total;
++    UWORD8 *raw;
++    unsigned long addr;
++
++    if(size <= 0)
++        return NULL;
++    if(alignment < 8)
++        alignment = 8;
++    total = (UWORD32)size + (UWORD32)alignment + FFAVC_HDR;
++    raw = (UWORD8 *)ps->pf_alloc(ps->pv_ctx, total);
++    if(raw == NULL)
++        return NULL;
++    addr = ((unsigned long)(raw + FFAVC_HDR) + (unsigned long)alignment - 1) &
++           ~((unsigned long)alignment - 1);
++    ((void **)addr)[-1] = (void *)raw;
++    ((UWORD32 *)(addr - sizeof(void *)))[-1] = total;
++    return (void *)addr;
++}
++
++static void ffavc_aligned_free(void *pv_mem_ctxt, void *pv_buf)
++{
++    ffavc_t *ps = (ffavc_t *)pv_mem_ctxt;
++    unsigned long addr;
++
++    if(pv_buf == NULL)
++        return;
++    addr = (unsigned long)pv_buf;
++    ps->pf_free(ps->pv_ctx, ((void **)addr)[-1],
++                ((UWORD32 *)(addr - sizeof(void *)))[-1]);
++}
++
++static IV_API_CALL_STATUS_T ffavc_call(ffavc_t *ps, void *ip, void *op)
++{
++    return ih264d_api_function((iv_obj_t *)ps->pv_codec, ip, op);
++}
++
++static WORD32 ffavc_set_params(ffavc_t *ps, IVD_VIDEO_DECODE_MODE_T e_mode)
++{
++    ih264d_ctl_set_config_ip_t s_ip;
++    ih264d_ctl_set_config_op_t s_op;
++
++    memset(&s_ip, 0, sizeof(s_ip));
++    memset(&s_op, 0, sizeof(s_op));
++    s_ip.s_ivd_ctl_set_config_ip_t.u4_disp_wd = ps->u4_width;
++    switch(ps->u4_skip)
++    {
++        case FFAVC_SKIP_B:
++            s_ip.s_ivd_ctl_set_config_ip_t.e_frm_skip_mode = IVD_SKIP_B;
++            break;
++        case FFAVC_SKIP_PB:
++            s_ip.s_ivd_ctl_set_config_ip_t.e_frm_skip_mode = IVD_SKIP_PB;
++            break;
++        default:
++            s_ip.s_ivd_ctl_set_config_ip_t.e_frm_skip_mode = IVD_SKIP_NONE;
++            break;
++    }
++    s_ip.s_ivd_ctl_set_config_ip_t.e_frm_out_mode = IVD_DISPLAY_FRAME_OUT;
++    s_ip.s_ivd_ctl_set_config_ip_t.e_vid_dec_mode = e_mode;
++    s_ip.s_ivd_ctl_set_config_ip_t.e_cmd = IVD_CMD_VIDEO_CTL;
++    s_ip.s_ivd_ctl_set_config_ip_t.e_sub_cmd = IVD_CMD_CTL_SETPARAMS;
++    s_ip.s_ivd_ctl_set_config_ip_t.u4_size = sizeof(s_ip);
++    s_op.s_ivd_ctl_set_config_op_t.u4_size = sizeof(s_op);
++    return (ffavc_call(ps, &s_ip, &s_op) == IV_SUCCESS) ? FFAVC_OK
++                                                         : FFAVC_ERROR;
++}
++
++ffavc_t *ffavc_create(ffavc_alloc_fn pf_alloc, ffavc_free_fn pf_free,
++                      void *pv_ctx)
++{
++    ffavc_t *ps;
++    ih264d_create_ip_t s_cip;
++    ih264d_create_op_t s_cop;
++    ih264d_ctl_set_num_cores_ip_t s_nip;
++    ih264d_ctl_set_num_cores_op_t s_nop;
++    iv_obj_t *ps_obj;
++
++    ps = (ffavc_t *)pf_alloc(pv_ctx, sizeof(ffavc_t));
++    if(ps == NULL)
++        return NULL;
++    memset(ps, 0, sizeof(*ps));
++    ps->pf_alloc = pf_alloc;
++    ps->pf_free = pf_free;
++    ps->pv_ctx = pv_ctx;
++
++    memset(&s_cip, 0, sizeof(s_cip));
++    memset(&s_cop, 0, sizeof(s_cop));
++    s_cip.s_ivd_create_ip_t.e_cmd = IVD_CMD_CREATE;
++    s_cip.s_ivd_create_ip_t.u4_share_disp_buf = 0;
++    s_cip.s_ivd_create_ip_t.e_output_format = IV_YUV_420P;
++    s_cip.s_ivd_create_ip_t.pf_aligned_alloc = ffavc_aligned_alloc;
++    s_cip.s_ivd_create_ip_t.pf_aligned_free = ffavc_aligned_free;
++    s_cip.s_ivd_create_ip_t.pv_mem_ctxt = ps;
++    s_cip.s_ivd_create_ip_t.u4_size = sizeof(s_cip);
++    s_cop.s_ivd_create_op_t.u4_size = sizeof(s_cop);
++    if(ih264d_api_function(NULL, &s_cip, &s_cop) != IV_SUCCESS)
++    {
++        pf_free(pv_ctx, ps, sizeof(ffavc_t));
++        return NULL;
++    }
++    ps_obj = (iv_obj_t *)s_cop.s_ivd_create_op_t.pv_handle;
++    ps_obj->pv_fxns = (void *)ih264d_api_function;
++    ps_obj->u4_size = sizeof(iv_obj_t);
++    ps->pv_codec = ps_obj;
++
++    /* One core: libavc then never creates threads (see ithread.c). */
++    memset(&s_nip, 0, sizeof(s_nip));
++    memset(&s_nop, 0, sizeof(s_nop));
++    s_nip.e_cmd = IVD_CMD_VIDEO_CTL;
++    s_nip.e_sub_cmd = (IVD_CONTROL_API_COMMAND_TYPE_T)IH264D_CMD_CTL_SET_NUM_CORES;
++    s_nip.u4_num_cores = 1;
++    s_nip.u4_size = sizeof(s_nip);
++    s_nop.u4_size = sizeof(s_nop);
++    (void)ffavc_call(ps, &s_nip, &s_nop);
++
++    if(ffavc_set_params(ps, IVD_DECODE_HEADER) != FFAVC_OK)
++    {
++        ffavc_destroy(ps);
++        return NULL;
++    }
++    return ps;
++}
++
++UWORD32 ffavc_frame_size(ffavc_t *ps)
++{
++    if(ps == NULL || ps->u4_header_done == 0)
++        return 0;
++    return ps->u4_width * ps->u4_height +
++           2 * ((ps->u4_width >> 1) * (ps->u4_height >> 1));
++}
++
++WORD32 ffavc_decode(ffavc_t *ps, UWORD8 *data, UWORD32 len, UWORD8 *out,
++                    UWORD32 *pu4_consumed, UWORD32 *pu4_got)
++{
++    ih264d_video_decode_ip_t s_ip;
++    ih264d_video_decode_op_t s_op;
++    ivd_video_decode_ip_t *ip;
++    ivd_video_decode_op_t *op;
++    IV_API_CALL_STATUS_T ret;
++    UWORD32 ysize;
++    UWORD32 csize;
++
++    *pu4_consumed = 0;
++    *pu4_got = 0;
++    if(ps == NULL)
++        return FFAVC_ERROR;
++
++    memset(&s_ip, 0, sizeof(s_ip));
++    memset(&s_op, 0, sizeof(s_op));
++    ip = &s_ip.s_ivd_video_decode_ip_t;
++    op = &s_op.s_ivd_video_decode_op_t;
++    ip->e_cmd = IVD_CMD_VIDEO_DECODE;
++    ip->u4_ts = ps->u4_ts_in;
++    ip->pv_stream_buffer = data;
++    ip->u4_num_Bytes = len;
++    ip->u4_size = sizeof(s_ip);
++    op->u4_size = sizeof(s_op);
++
++    if(ps->u4_header_done == 0)
++    {
++        ret = ffavc_call(ps, &s_ip, &s_op);
++        *pu4_consumed = op->u4_num_bytes_consumed;
++        ps->u4_last_error = op->u4_error_code;
++        if(ret == IV_SUCCESS && op->u4_pic_wd != 0 && op->u4_pic_ht != 0)
++        {
++            ps->u4_width = op->u4_pic_wd;
++            ps->u4_height = op->u4_pic_ht;
++            ps->u4_header_done = 1;
++            if(ffavc_set_params(ps, IVD_DECODE_FRAME) != FFAVC_OK)
++                return FFAVC_ERROR;
++        }
++        return (*pu4_consumed > 0) ? FFAVC_OK : FFAVC_ERROR;
++    }
++
++    if(out == NULL)
++        return FFAVC_ERROR;
++    ysize = ps->u4_width * ps->u4_height;
++    csize = (ps->u4_width >> 1) * (ps->u4_height >> 1);
++    ip->s_out_buffer.u4_num_bufs = 3;
++    ip->s_out_buffer.pu1_bufs[0] = out;
++    ip->s_out_buffer.pu1_bufs[1] = out + ysize;
++    ip->s_out_buffer.pu1_bufs[2] = out + ysize + csize;
++    ip->s_out_buffer.u4_min_out_buf_size[0] = ysize;
++    ip->s_out_buffer.u4_min_out_buf_size[1] = csize;
++    ip->s_out_buffer.u4_min_out_buf_size[2] = csize;
++
++    ret = ffavc_call(ps, &s_ip, &s_op);
++    *pu4_consumed = op->u4_num_bytes_consumed;
++    *pu4_got = (op->u4_output_present != 0) ? 1 : 0;
++    if(*pu4_got)
++        ps->u4_ts_out = op->u4_ts;
++    ps->u4_last_error = op->u4_error_code;
++    if(ps->u4_flushing)
++        return FFAVC_OK;
++    if(ret != IV_SUCCESS && *pu4_consumed == 0 && *pu4_got == 0)
++        return FFAVC_ERROR;
++    return FFAVC_OK;
++}
++
++static void ffavc_apply_degrade(ffavc_t *ps)
++{
++    ih264d_ctl_degrade_ip_t s_ip;
++    ih264d_ctl_degrade_op_t s_op;
++
++    memset(&s_ip, 0, sizeof(s_ip));
++    memset(&s_op, 0, sizeof(s_op));
++    s_ip.u4_size = sizeof(s_ip);
++    s_op.u4_size = sizeof(s_op);
++    s_ip.e_cmd = IVD_CMD_VIDEO_CTL;
++    s_ip.e_sub_cmd = (IVD_CONTROL_API_COMMAND_TYPE_T)IH264D_CMD_CTL_DEGRADE;
++    s_ip.i4_nondegrade_interval = 0;
++    switch(ps->u4_degrade)
++    {
++        case FFAVC_DEGRADE_NONREF:
++            /* non-ref pictures: no deblock (0x2), fastest MC (0x8) */
++            s_ip.i4_degrade_pics = 1;
++            s_ip.i4_degrade_type = 0x2 | 0x8;
++            break;
++        case FFAVC_DEGRADE_ALL:
++            /* every picture: no deblock; MC degrade applies to non-ref only */
++            s_ip.i4_degrade_pics = 4;
++            s_ip.i4_degrade_type = 0x2 | 0x8;
++            break;
++        default:
++            s_ip.i4_degrade_pics = 0;
++            s_ip.i4_degrade_type = 0;
++            break;
++    }
++    (void)ffavc_call(ps, &s_ip, &s_op);
++}
++
++void ffavc_set_degrade(ffavc_t *ps, UWORD32 u4_mode)
++{
++    if(ps == NULL || ps->u4_degrade == u4_mode)
++        return;
++    ps->u4_degrade = u4_mode;
++    ffavc_apply_degrade(ps);
++}
++
++void ffavc_set_skip(ffavc_t *ps, UWORD32 u4_mode)
++{
++    if(ps == NULL || ps->u4_skip == u4_mode)
++        return;
++    ps->u4_skip = u4_mode;
++    if(ps->u4_header_done)
++        (void)ffavc_set_params(ps, IVD_DECODE_FRAME);
++}
++
++void ffavc_flush(ffavc_t *ps)
++{
++    ivd_ctl_flush_ip_t s_ip;
++    ivd_ctl_flush_op_t s_op;
++
++    if(ps == NULL || ps->u4_header_done == 0)
++        return;
++    memset(&s_ip, 0, sizeof(s_ip));
++    memset(&s_op, 0, sizeof(s_op));
++    s_ip.e_cmd = IVD_CMD_VIDEO_CTL;
++    s_ip.e_sub_cmd = IVD_CMD_CTL_FLUSH;
++    s_ip.u4_size = sizeof(s_ip);
++    s_op.u4_size = sizeof(s_op);
++    (void)ffavc_call(ps, &s_ip, &s_op);
++    ps->u4_flushing = 1;
++}
++
++void ffavc_reset(ffavc_t *ps)
++{
++    ivd_ctl_reset_ip_t s_ip;
++    ivd_ctl_reset_op_t s_op;
++
++    if(ps == NULL)
++        return;
++    memset(&s_ip, 0, sizeof(s_ip));
++    memset(&s_op, 0, sizeof(s_op));
++    s_ip.e_cmd = IVD_CMD_VIDEO_CTL;
++    s_ip.e_sub_cmd = IVD_CMD_CTL_RESET;
++    s_ip.u4_size = sizeof(s_ip);
++    s_op.u4_size = sizeof(s_op);
++    (void)ffavc_call(ps, &s_ip, &s_op);
++    ps->u4_flushing = 0;
++    /* Reset forgets SPS/PPS: parse headers again before frames. */
++    ps->u4_header_done = 0;
++    (void)ffavc_set_params(ps, IVD_DECODE_HEADER);
++    if(ps->u4_degrade != FFAVC_DEGRADE_NONE)
++        ffavc_apply_degrade(ps);
++}
++
++void ffavc_destroy(ffavc_t *ps)
++{
++    ivd_delete_ip_t s_ip;
++    ivd_delete_op_t s_op;
++
++    if(ps == NULL)
++        return;
++    if(ps->pv_codec != NULL)
++    {
++        memset(&s_ip, 0, sizeof(s_ip));
++        memset(&s_op, 0, sizeof(s_op));
++        s_ip.e_cmd = IVD_CMD_DELETE;
++        s_ip.u4_size = sizeof(s_ip);
++        s_op.u4_size = sizeof(s_op);
++        (void)ffavc_call(ps, &s_ip, &s_op);
++    }
++    ps->pf_free(ps->pv_ctx, ps, sizeof(ffavc_t));
++}
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ff_avcdec.h libavc/common/ff_avcdec.h
+--- libavc/common/ff_avcdec.h	1970-01-01 01:00:00
++++ libavc/common/ff_avcdec.h	2026-12-20 19:47:43
+@@ -0,0 +1,101 @@
++/*
++ * ff_avcdec.h - small, portable front end to the libavc H.264 decoder.
++ *
++ * Used by h264video.codec on the Amiga and by the host / big-endian
++ * test harnesses, so both exercise the same calls. C89, no C runtime
++ * beyond what libavc itself needs (memcpy, memset, qsort).
++ *
++ * Input is H.264 Annex B: start-code prefixed NAL units. The first
++ * decode calls consume SPS/PPS (header mode); once the picture size is
++ * known the decoder switches to frame mode and writes each output
++ * picture as packed I420 (Y, then U, then V, stride = width) into the
++ * caller's buffer.
++ *
++ * Written for FastForward; distributed under the Apache License 2.0,
++ * like libavc.
++ */
++
++#ifndef FF_AVCDEC_H
++#define FF_AVCDEC_H
++
++#include "ih264_typedefs.h"
++
++/* Return codes */
++#define FFAVC_OK          0
++#define FFAVC_ERROR      (-1)   /* nothing could be consumed */
++#define FFAVC_NOMEM      (-2)
++
++/* Skip modes for ffavc_set_skip() */
++#define FFAVC_SKIP_NONE   0
++#define FFAVC_SKIP_B      1     /* drop non-reference B pictures */
++#define FFAVC_SKIP_PB     2     /* decode I (IDR) pictures only */
++
++typedef void *(*ffavc_alloc_fn)(void *ctx, UWORD32 size);
++typedef void  (*ffavc_free_fn)(void *ctx, void *ptr, UWORD32 size);
++
++typedef struct ffavc_s {
++    void           *pv_codec;       /* libavc iv_obj_t */
++    ffavc_alloc_fn  pf_alloc;
++    ffavc_free_fn   pf_free;
++    void           *pv_ctx;
++    UWORD32         u4_width;       /* display size, 0 until known */
++    UWORD32         u4_height;
++    UWORD32         u4_header_done;
++    UWORD32         u4_skip;
++    UWORD32         u4_flushing;
++    UWORD32         u4_last_error;  /* libavc error code of the last call */
++    UWORD32         u4_ts_in;       /* caller's tag for the next picture */
++    UWORD32         u4_ts_out;      /* tag of the picture just output */
++    UWORD32         u4_degrade;     /* FFAVC_DEGRADE_* in force */
++} ffavc_t;
++
++/* Create a decoder. NULL on failure. */
++ffavc_t *ffavc_create(ffavc_alloc_fn pf_alloc, ffavc_free_fn pf_free,
++                      void *pv_ctx);
++
++/*
++ * Decode from data[0..len). *pu4_consumed receives the bytes used
++ * (always > 0 on FFAVC_OK unless len is 0). Before the picture size is
++ * known, only headers are parsed and out may be NULL. After that, out
++ * must hold ffavc_frame_size() bytes; *pu4_got is set to 1 when a
++ * picture was written there. While flushing (after ffavc_flush), call
++ * with len 0 until *pu4_got stays 0.
++ *
++ * Tags: ps->u4_ts_in is attached to the picture that starts in this
++ * call's data; when a picture is output, ps->u4_ts_out holds the tag
++ * given with it (output is in display order, so this maps pictures
++ * back to their container timestamps).
++ */
++WORD32 ffavc_decode(ffavc_t *ps, UWORD8 *data, UWORD32 len, UWORD8 *out,
++                    UWORD32 *pu4_consumed, UWORD32 *pu4_got);
++
++/* Bytes of one I420 output picture (0 until the size is known). */
++UWORD32 ffavc_frame_size(ffavc_t *ps);
++
++/* FFAVC_SKIP_*: takes effect from the next picture. */
++void ffavc_set_skip(ffavc_t *ps, UWORD32 u4_mode);
++
++/*
++ * Degrade modes (libavc's IH264D_CMD_CTL_DEGRADE), trading picture
++ * quality for speed while playback is behind:
++ *   FFAVC_DEGRADE_NONE   full quality
++ *   FFAVC_DEGRADE_NONREF non-reference pictures: no deblocking, whole-pixel
++ *                        motion (no drift: nothing refers to them)
++ *   FFAVC_DEGRADE_ALL    as NONREF, plus no deblocking on any picture
++ *                        (blockier until the next IDR)
++ * Takes effect from the next picture; kept across ffavc_reset().
++ */
++#define FFAVC_DEGRADE_NONE    0
++#define FFAVC_DEGRADE_NONREF  1
++#define FFAVC_DEGRADE_ALL     2
++void ffavc_set_degrade(ffavc_t *ps, UWORD32 u4_mode);
++
++/* End of stream: return the pictures still held for reordering. */
++void ffavc_flush(ffavc_t *ps);
++
++/* Seek: drop all state except the parsed headers. */
++void ffavc_reset(ffavc_t *ps);
++
++void ffavc_destroy(ffavc_t *ps);
++
++#endif /* FF_AVCDEC_H */
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ff_avcdec_warp.c libavc/common/ff_avcdec_warp.c
+--- libavc/common/ff_avcdec_warp.c	1970-01-01 01:00:00
++++ libavc/common/ff_avcdec_warp.c	2026-12-21 22:23:12
+@@ -0,0 +1,242 @@
++/*
++ * ff_avcdec_warp.c - the ffavc_* API (ff_avcdec.h) over warp.library,
++ * for the Wasm build of h264video.codec (plugins/wasm/h264video.codec).
++ *
++ * The native build links ff_avcdec.c and libavc as 68k code. This build
++ * links this file instead: libavc and ff_avcdec.c run as a Wasm kernel
++ * (Source/wasm/avc/avc_kernel.c, embedded by plugins/ff_avc_wasm.s),
++ * one Wasm context per decoder. h264video_codec.c is the same object in
++ * both builds.
++ *
++ * Decoding a picture is an asynchronous WARP call (FFWarpCallAsync):
++ * the host decodes while the calling FastForward process sleeps. The
++ * packet bytes are mapped read-only and the picture is written straight
++ * into the caller's frame buffer; nothing is copied. The ffavc_t fields
++ * h264video_codec.c reads are mirrored from the info block each decode
++ * call returns (ff_avc_kabi.h).
++ *
++ * pf_alloc / pf_free allocate only this side's state; libavc's memory
++ * is the kernel's own heap. pv_ctx must be the plugin's struct FFHost
++ * (as h264video.codec passes it): warp failures are logged through it.
++ *
++ * Written for FastForward; Apache License 2.0, like libavc.
++ */
++
++#include <exec/types.h>
++#include <libraries/fastforward.h>
++#include <libraries/ffplugin.h>
++#include <libraries/warp.h>
++
++#include "ff_avcdec.h"
++#include "ff_avc_kabi.h"
++#include "ff_warp.h"
++
++/* ff_avc_wasm.s: the kernel image, in a code hunk */
++extern UBYTE FF_WARP_FAR FFAvcWasmImage[];
++extern ULONG FF_WARP_FAR FFAvcWasmBytes;
++
++/* Exports, in the order of AvcFuncNames */
++#define AW_CREATE       0
++#define AW_DECODE       1
++#define AW_SET_SKIP     2
++#define AW_SET_DEGRADE  3
++#define AW_FLUSH        4
++#define AW_RESET        5
++
++static CONST_STRPTR AvcFuncNames[] = {
++    (CONST_STRPTR)"avc_create",
++    (CONST_STRPTR)"avc_decode",
++    (CONST_STRPTR)"avc_set_skip",
++    (CONST_STRPTR)"avc_set_degrade",
++    (CONST_STRPTR)"avc_flush",
++    (CONST_STRPTR)"avc_reset",
++    NULL
++};
++
++static struct FFWarpKernel AvcKernel = {
++    (CONST_STRPTR)"avc", NULL, 0, AvcFuncNames
++};
++
++typedef struct ffavc_warp_s {
++    ffavc_t          aw_Pub;            /* first: callers see an ffavc_t */
++    struct FFWarpCtx aw_Warp;
++    UBYTE            aw_Info[FFAVCK_INFO];
++    UWORD32          aw_Broken;         /* a call failed: decoder unusable */
++} ffavc_warp_t;
++
++static UWORD32 AvcGet32(const UBYTE *p)
++{
++    return ((UWORD32)p[0] << 24) | ((UWORD32)p[1] << 16) |
++           ((UWORD32)p[2] << 8) | (UWORD32)p[3];
++}
++
++/* A short call with one scalar argument (or none). */
++static LONG AvcCall1(ffavc_warp_t *aw, ULONG func, ULONG arg)
++{
++    struct WasmArgs wa;
++    LONG err;
++
++    if (aw->aw_Broken)
++        return WAERR_MODULE;
++    FFWarpArgs(&aw->aw_Warp, &wa, func);
++    wa.wa_Args[0] = arg;
++    err = FFWarpCall(&aw->aw_Warp, &wa);
++    if (err != WAERR_SUCCESS)
++        aw->aw_Broken = 1;
++    return (err == WAERR_SUCCESS) ? (LONG)wa.wa_Result[0] : -1L;
++}
++
++ffavc_t *ffavc_create(ffavc_alloc_fn pf_alloc, ffavc_free_fn pf_free,
++                      void *pv_ctx)
++{
++    ffavc_warp_t *aw;
++    struct TagItem tags[2];
++    UBYTE *p;
++    ULONG i;
++
++    aw = (ffavc_warp_t *)pf_alloc(pv_ctx, sizeof(ffavc_warp_t));
++    if(aw == NULL)
++        return NULL;
++    p = (UBYTE *)aw;
++    for(i = 0; i < sizeof(ffavc_warp_t); i++)
++        p[i] = 0;
++    aw->aw_Pub.pf_alloc = pf_alloc;
++    aw->aw_Pub.pf_free = pf_free;
++    aw->aw_Pub.pv_ctx = pv_ctx;
++    aw->aw_Pub.pv_codec = (void *)aw;
++
++    AvcKernel.wk_Image = (APTR)FFAvcWasmImage;
++    AvcKernel.wk_Size = FFAvcWasmBytes;
++    tags[0].ti_Tag = WA_MaxPages;
++    tags[0].ti_Data = FFAVCK_MAXPAGES;
++    tags[1].ti_Tag = TAG_DONE;
++    tags[1].ti_Data = 0;
++    if(!FFWarpOpen(&aw->aw_Warp, &AvcKernel, tags,
++                   (struct FFHost *)pv_ctx, (CONST_STRPTR)"h264video.codec"))
++    {
++        pf_free(pv_ctx, aw, sizeof(ffavc_warp_t));
++        return NULL;
++    }
++    if(AvcCall1(aw, AW_CREATE, 0) != FFAVC_OK)
++    {
++        FFWarpClose(&aw->aw_Warp);
++        pf_free(pv_ctx, aw, sizeof(ffavc_warp_t));
++        return NULL;
++    }
++    return &aw->aw_Pub;
++}
++
++UWORD32 ffavc_frame_size(ffavc_t *ps)
++{
++    if(ps == NULL || ps->u4_header_done == 0)
++        return 0;
++    return ps->u4_width * ps->u4_height +
++           2 * ((ps->u4_width >> 1) * (ps->u4_height >> 1));
++}
++
++WORD32 ffavc_decode(ffavc_t *ps, UWORD8 *data, UWORD32 len, UWORD8 *out,
++                    UWORD32 *pu4_consumed, UWORD32 *pu4_got)
++{
++    ffavc_warp_t *aw;
++    struct WasmArgs wa;
++    UWORD32 fs;
++    ULONG args[2];
++    LONG err;
++
++    *pu4_consumed = 0;
++    *pu4_got = 0;
++    if(ps == NULL)
++        return FFAVC_ERROR;
++    aw = (ffavc_warp_t *)ps;
++    if(aw->aw_Broken)
++        return FFAVC_ERROR;
++    fs = ffavc_frame_size(ps);
++    if(ps->u4_header_done != 0 && out == NULL)
++        return FFAVC_ERROR;
++
++    FFWarpArgs(&aw->aw_Warp, &wa, AW_DECODE);
++    wa.wa_Args[1] = len;
++    wa.wa_Args[3] = (out != NULL) ? fs : 0;
++    wa.wa_Args[4] = ps->u4_ts_in;
++    FFWarpBuf(&wa, 0, (APTR)data, len, WAB_IN, 0);
++    /* INOUT, not OUT: OUT would clear the whole frame before each call */
++    FFWarpBuf(&wa, 1, (out != NULL && fs != 0) ? (APTR)out : NULL, fs,
++              WAB_INOUT, 2);
++    FFWarpBuf(&wa, 2, (APTR)aw->aw_Info, FFAVCK_INFO, WAB_INOUT, 5);
++
++    err = FFWarpCallAsync(&aw->aw_Warp, &wa);
++    if(err != WAERR_SUCCESS)
++    {
++        /* A trap leaves the kernel's state undefined: stop using it. */
++        aw->aw_Broken = 1;
++        return FFAVC_ERROR;
++    }
++
++    *pu4_consumed = AvcGet32(aw->aw_Info + FFAVCK_I_CONSUMED);
++    *pu4_got = AvcGet32(aw->aw_Info + FFAVCK_I_GOT);
++    ps->u4_width = AvcGet32(aw->aw_Info + FFAVCK_I_WIDTH);
++    ps->u4_height = AvcGet32(aw->aw_Info + FFAVCK_I_HEIGHT);
++    ps->u4_header_done = AvcGet32(aw->aw_Info + FFAVCK_I_HDRDONE);
++    ps->u4_last_error = AvcGet32(aw->aw_Info + FFAVCK_I_LASTERR);
++    if(*pu4_got)
++        ps->u4_ts_out = AvcGet32(aw->aw_Info + FFAVCK_I_TSOUT);
++    if((AvcGet32(aw->aw_Info + FFAVCK_I_STATUS) & FFAVCK_ST_NOMEM) != 0)
++    {
++        /* libavc cannot recover from a failed allocation: stop here */
++        aw->aw_Broken = 1;
++        args[0] = (ULONG)ps->u4_width;
++        args[1] = (ULONG)ps->u4_height;
++        FFWarpLog(&aw->aw_Warp, FFLOG_ERROR,
++                  (CONST_STRPTR)"ERROR h264video.codec: the Wasm decoder ran"
++                  " out of memory (%ldx%ld): warp.library's memory limit"
++                  " is too small for this stream\n", (APTR)args);
++        return FFAVC_ERROR;
++    }
++    return (WORD32)wa.wa_Result[0];
++}
++
++void ffavc_set_degrade(ffavc_t *ps, UWORD32 u4_mode)
++{
++    if(ps == NULL || ps->u4_degrade == u4_mode)
++        return;
++    ps->u4_degrade = u4_mode;
++    (void)AvcCall1((ffavc_warp_t *)ps, AW_SET_DEGRADE, u4_mode);
++}
++
++void ffavc_set_skip(ffavc_t *ps, UWORD32 u4_mode)
++{
++    if(ps == NULL || ps->u4_skip == u4_mode)
++        return;
++    ps->u4_skip = u4_mode;
++    (void)AvcCall1((ffavc_warp_t *)ps, AW_SET_SKIP, u4_mode);
++}
++
++void ffavc_flush(ffavc_t *ps)
++{
++    if(ps == NULL || ps->u4_header_done == 0)
++        return;
++    (void)AvcCall1((ffavc_warp_t *)ps, AW_FLUSH, 0);
++    ps->u4_flushing = 1;
++}
++
++void ffavc_reset(ffavc_t *ps)
++{
++    if(ps == NULL)
++        return;
++    (void)AvcCall1((ffavc_warp_t *)ps, AW_RESET, 0);
++    ps->u4_flushing = 0;
++    /* as ff_avcdec.c: reset forgets SPS/PPS */
++    ps->u4_header_done = 0;
++}
++
++void ffavc_destroy(ffavc_t *ps)
++{
++    ffavc_warp_t *aw;
++
++    if(ps == NULL)
++        return;
++    aw = (ffavc_warp_t *)ps;
++    /* Deleting the context frees the kernel's whole heap: no avc_destroy */
++    FFWarpClose(&aw->aw_Warp);
++    ps->pf_free(ps->pv_ctx, aw, sizeof(ffavc_warp_t));
++}
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ih264_cabac_tables.h libavc/common/ih264_cabac_tables.h
+--- libavc/common/ih264_cabac_tables.h	2026-12-22 18:52:05
++++ libavc/common/ih264_cabac_tables.h	2026-12-20 18:28:51
+@@ -146,7 +146,7 @@
+     BASE_MODE_FLAG = 460,
+     MOTION_PREDICTION_FLAG_L0 = 463,
+     MOTION_PREDICTION_FLAG_L1 = 464,
+-    RESIDUAL_PREDICTION_FLAG = 465,
++    RESIDUAL_PREDICTION_FLAG = 465
+ 
+ } cabac_table_num_t;
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ih264_debug.h libavc/common/ih264_debug.h
+--- libavc/common/ih264_debug.h	2026-12-22 18:52:05
++++ libavc/common/ih264_debug.h	2026-12-20 18:29:02
+@@ -43,7 +43,10 @@
+ /* Function Macros                                                           */
+ /*****************************************************************************/
+ 
+-#if DEBUG_PRINT
++#if defined(__SASC) || defined(FF_AVC_GLUE)
++/* FastForward: C89 has no variadic macros; the call becomes (void)(args) */
++#define DEBUG (void)
++#elif DEBUG_PRINT
+ #define DEBUG(...)                                                          \
+ {                                                                           \
+     printf("\n[H264 DBG] %s/%d:: ", __FUNCTION__, __LINE__);                \
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ih264_defs.h libavc/common/ih264_defs.h
+--- libavc/common/ih264_defs.h	2026-12-22 18:52:05
++++ libavc/common/ih264_defs.h	2026-12-20 18:28:51
+@@ -61,7 +61,7 @@
+     IH264_PROFILE_HIGH = 100,
+     IH264_PROFILE_HIGH10 = 110,
+     IH264_PROFILE_HIGH422 = 122,
+-    IH264_PROFILE_HIGH444 = 144,
++    IH264_PROFILE_HIGH444 = 144
+ };
+ 
+ /**
+@@ -87,7 +87,7 @@
+     IH264_LEVEL_41         = 41,
+     IH264_LEVEL_42         = 42,
+     IH264_LEVEL_50         = 50,
+-    IH264_LEVEL_51         = 51,
++    IH264_LEVEL_51         = 51
+ }IH264_LEVEL_T;
+ 
+ 
+@@ -106,7 +106,7 @@
+     PIC_B = 3,
+     PIC_P_NONREF = 4,
+     PIC_B_NONREF = 5,
+-    PIC_MAX,
++    PIC_MAX
+ }PIC_TYPE_T;
+ 
+ /**
+@@ -119,7 +119,7 @@
+ {
+     TOP_FIELD,
+     BOTTOM_FIELD,
+-    FRAME,
++    FRAME
+ };
+ 
+ /**
+@@ -138,7 +138,7 @@
+     EPSLICE = 5,
+     EBSLICE = 6,
+     EISLICE = 7,
+-    MAXSLICE_TYPE,
++    MAXSLICE_TYPE
+ };
+ 
+ /**
+@@ -167,7 +167,7 @@
+     NAL_SUBSET_SPS = 15,
+     NAL_AUX_PIC = 19,
+     NAL_CODED_SLICE_EXTENSION = 20,
+-    NAL_UNSPEC_31 = 24,
++    NAL_UNSPEC_31 = 24
+ } NAL_UNIT_TYPE_T;
+ 
+ /**
+@@ -183,7 +183,7 @@
+     CHROMA_FMT_IDC_YUV420       = 1,
+     CHROMA_FMT_IDC_YUV422       = 2,
+     CHROMA_FMT_IDC_YUV444       = 3,
+-    CHROMA_FMT_IDC_YUV444_PLANES = 4,
++    CHROMA_FMT_IDC_YUV444_PLANES = 4
+ };
+ 
+ 
+@@ -199,7 +199,7 @@
+     HORZ_I16x16     = 1,
+     DC_I16x16       = 2,
+     PLANE_I16x16    = 3,
+-    MAX_I16x16      = 4,
++    MAX_I16x16      = 4
+ }MBMODES_I16x16;
+ 
+ /**
+@@ -219,7 +219,7 @@
+     HORZ_D_I4x4   = 6,
+     VERT_L_I4x4   = 7,
+     HORZ_U_I4x4   = 8,
+-    MAX_I4x4      = 9,
++    MAX_I4x4      = 9
+ }MBMODES_I4x4;
+ 
+ /**
+@@ -239,7 +239,7 @@
+     HORZ_D_I8x8   = 6,
+     VERT_L_I8x8   = 7,
+     HORZ_U_I8x8   = 8,
+-    MAX_I8x8      = 9,
++    MAX_I8x8      = 9
+ }MBMODES_I8x8;
+ 
+ /**
+@@ -254,7 +254,7 @@
+     HORZ_CH_I8x8   = 1,
+     VERT_CH_I8x8   = 2,
+     PLANE_CH_I8x8  = 3,
+-    MAX_CH_I8x8    = 4,
++    MAX_CH_I8x8    = 4
+ }MBMODES_CHROMA_I8x8;
+ 
+ /**
+@@ -279,7 +279,7 @@
+     BSKIP = 10,
+     BDIRECT = 11,
+     BASE_MODE = 12,
+-    MAX_MBTYPES,
++    MAX_MBTYPES
+ } MBTYPES_T;
+ 
+ /* Pred Modes */
+@@ -313,7 +313,7 @@
+     CAVLC_LUMA_4x4_AC = 1,
+     CAVLC_LUMA_4x4 = 2,
+     CAVLC_CHROMA_4x4_DC = 3,
+-    CAVLC_CHROMA_4x4_AC = 4,
++    CAVLC_CHROMA_4x4_AC = 4
+ } ENTROPY_BLK_TYPE;
+ 
+ /**
+@@ -325,7 +325,7 @@
+ typedef enum
+ {
+     CAVLC = 0,
+-    CABAC = 1,
++    CABAC = 1
+ } ENTROPY_MODE;
+ 
+ /**
+@@ -338,7 +338,7 @@
+ {
+     Y,
+     U,
+-    V,
++    V
+ } COMPONENT_TYPE;
+ 
+ 
+@@ -358,7 +358,7 @@
+     MBPART_L1,
+     MBPART_BI,
+     MBPART_DIRECT,
+-    MBPART_IPCM,
++    MBPART_IPCM
+ }MBPART_PREDMODE_T;
+ 
+ 
+@@ -389,7 +389,7 @@
+     I_16x16_1_2_1,
+     I_16x16_2_2_1,
+     I_16x16_3_2_1,
+-    I_PCM,
++    I_PCM
+ }MBTYPE_ISLICE_T;
+ 
+ typedef enum
+@@ -427,7 +427,7 @@
+     B_BI_BI_16x8,
+     B_BI_BI_8x16,
+     B_8x8,
+-    B_SKIP,
++    B_SKIP
+ }MBTYPE_BSLICE_T;
+ 
+ 
+@@ -436,7 +436,7 @@
+     P_L0_8x8,
+     P_L0_8x4,
+     P_L0_4x8,
+-    P_L0_4x4,
++    P_L0_4x4
+ }SUBMBTYPE_PSLICE_T;
+ 
+ typedef enum
+@@ -453,7 +453,7 @@
+     B_BI_4x8,
+     B_L0_4x4,
+     B_L1_4x4,
+-    B_BI_4x4,
++    B_BI_4x4
+ }SUBMBTYPE_BSLICE_T;
+ 
+ /*****************************************************************************/
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ih264_dpb_mgr.h libavc/common/ih264_dpb_mgr.h
+--- libavc/common/ih264_dpb_mgr.h	2026-12-22 18:52:05
++++ libavc/common/ih264_dpb_mgr.h	2026-12-20 18:28:51
+@@ -55,7 +55,7 @@
+     INVALID = -1,
+     UNUSED_FOR_REF = 0,
+     LONG_TERM_REF,
+-    SHORT_TERM_REF,
++    SHORT_TERM_REF
+ };
+ 
+ /*****************************************************************************/
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ih264_platform_macros.h libavc/common/ih264_platform_macros.h
+--- libavc/common/ih264_platform_macros.h	1970-01-01 01:00:00
++++ libavc/common/ih264_platform_macros.h	2026-12-20 18:27:47
+@@ -0,0 +1,104 @@
++/*
++ * ih264_platform_macros.h - FastForward platform header for libavc.
++ *
++ * Upstream ships one of these per architecture (common/arm, armv8, x86,
++ * riscv); FastForward builds the generic C decoder only, for the 68k
++ * under SAS/C and for host test harnesses, so this is the single copy
++ * on the include path. It follows common/riscv/ih264_platform_macros.h
++ * without GCC built-ins, attributes or inline assembly:
++ *
++ *  - CLZ / CTZ are portable loops (31 for a zero word, as upstream);
++ *  - alignment attributes are empty: the generic C code has no SIMD
++ *    loads, and the 68020+ handles unaligned longwords;
++ *  - ITT_BIG_ENDIAN is unused by the decoder (the bitstream reader
++ *    assembles words with shifts) and defined for completeness.
++ *
++ * Written for FastForward; distributed under the Apache License 2.0,
++ * like libavc.
++ */
++
++#ifndef _IH264_PLATFORM_MACROS_H_
++#define _IH264_PLATFORM_MACROS_H_
++
++#include "ih264_typedefs.h"
++
++#define CLIP_U8(x) CLIP3(0, UINT8_MAX, (x))
++#define CLIP_S8(x) CLIP3(INT8_MIN, INT8_MAX, (x))
++
++#define CLIP_U10(x) CLIP3(0, 1023, (x))
++#define CLIP_S10(x) CLIP3(-512, 511, (x))
++
++#define CLIP_U11(x) CLIP3(0, 2047, (x))
++#define CLIP_S11(x) CLIP3(-1024, 1023, (x))
++
++#define CLIP_U12(x) CLIP3(0, 4095, (x))
++#define CLIP_S12(x) CLIP3(-2048, 2047, (x))
++
++#define CLIP_U16(x) CLIP3(0, UINT16_MAX, (x))
++#define CLIP_S16(x) CLIP3(INT16_MIN, INT16_MAX, (x))
++
++#define CLIP_U32(x) CLIP3(0, UINT32_MAX, (x))
++#define CLIP_S32(x) CLIP3(INT32_MIN, INT32_MAX, (x))
++
++#define SHL(x,y) (((y) < 32) ? ((x) << (y)) : 0)
++#define SHR(x,y) (((y) < 32) ? ((x) >> (y)) : 0)
++
++#define SHR_NEG(val,shift)  ((shift>0)?(val>>shift):(val<<(-shift)))
++#define SHL_NEG(val,shift)  ((shift<0)?(val>>(-shift)):(val<<shift))
++
++#define ITT_BIG_ENDIAN(x)   ((((x) & 0xFF000000UL) >> 24) | \
++                             (((x) & 0x00FF0000UL) >> 8) | \
++                             (((x) & 0x0000FF00UL) << 8) | \
++                             (((x) & 0x000000FFUL) << 24))
++
++#define NOP(nop_cnt)
++#define PLD(a)
++#define DATA_SYNC()
++
++#ifdef __SASC
++#define INLINE __inline
++#else
++#define INLINE __inline
++#endif
++
++#define MEM_ALIGN8
++#define MEM_ALIGN16
++#define MEM_ALIGN32
++
++/*
++ * Count leading zeros. A binary search: at most five tests, no table.
++ * In normal use 0 is never passed; it returns 31, as upstream does, so
++ * that callers using the result as a shift stay defined.
++ */
++static INLINE UWORD32 CLZ(UWORD32 u4_word)
++{
++    UWORD32 n;
++
++    if(u4_word == 0)
++        return 31;
++    n = 0;
++    if((u4_word & 0xFFFF0000UL) == 0) { n += 16; u4_word <<= 16; }
++    if((u4_word & 0xFF000000UL) == 0) { n += 8;  u4_word <<= 8; }
++    if((u4_word & 0xF0000000UL) == 0) { n += 4;  u4_word <<= 4; }
++    if((u4_word & 0xC0000000UL) == 0) { n += 2;  u4_word <<= 2; }
++    if((u4_word & 0x80000000UL) == 0) { n += 1; }
++    return n;
++}
++
++/* Count trailing zeros; 31 for 0, as upstream. */
++static INLINE UWORD32 CTZ(UWORD32 u4_word)
++{
++    UWORD32 n;
++
++    if(u4_word == 0)
++        return 31;
++    n = 0;
++    if((u4_word & 0x0000FFFFUL) == 0) { n += 16; u4_word >>= 16; }
++    if((u4_word & 0x000000FFUL) == 0) { n += 8;  u4_word >>= 8; }
++    if((u4_word & 0x0000000FUL) == 0) { n += 4;  u4_word >>= 4; }
++    if((u4_word & 0x00000003UL) == 0) { n += 2;  u4_word >>= 2; }
++    if((u4_word & 0x00000001UL) == 0) { n += 1; }
++    return n;
++}
++
++#endif /* _IH264_PLATFORM_MACROS_H_ */
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ih264_typedefs.h libavc/common/ih264_typedefs.h
+--- libavc/common/ih264_typedefs.h	2026-12-22 18:52:05
++++ libavc/common/ih264_typedefs.h	2026-12-20 18:27:55
+@@ -38,7 +38,7 @@
+ #ifndef _IH264_TYPEDEFS_H_
+ #define _IH264_TYPEDEFS_H_
+ 
+-#include <stdint.h>
++#include "ff_avc_glue.h"  /* FastForward: <stdint.h> under SAS/C */
+ /*****************************************************************************/
+ /* Unsigned data types                                                       */
+ /*****************************************************************************/
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/common/ithread.c libavc/common/ithread.c
+--- libavc/common/ithread.c	2026-12-22 18:52:05
++++ libavc/common/ithread.c	2026-12-20 18:29:23
+@@ -41,6 +41,46 @@
+ 
+ 
+ #include "ithread.h"
++
++#if defined(__SASC) || defined(FF_AVC_GLUE)
++/*
++ * FastForward: single-task build. h264video.codec always asks for one
++ * core, so libavc never creates threads; its buffer managers still take
++ * mutexes, which are no-ops here. Objects are a token 4 bytes because
++ * callers allocate the sizes these report.
++ */
++UWORD32 ithread_get_handle_size(void) { return 4; }
++UWORD32 ithread_get_mutex_lock_size(void) { return 4; }
++WORD32 ithread_create(void *thread_handle, void *attribute, void *strt, void *argument)
++{ (void)thread_handle; (void)attribute; (void)strt; (void)argument; return -1; }
++void ithread_exit(void *val_ptr) { (void)val_ptr; }
++WORD32 ithread_join(void *thread_id, void **val_ptr) { (void)thread_id; (void)val_ptr; return 0; }
++WORD32 ithread_get_mutex_struct_size(void) { return 4; }
++WORD32 ithread_mutex_init(void *mutex) { (void)mutex; return 0; }
++WORD32 ithread_mutex_destroy(void *mutex) { (void)mutex; return 0; }
++WORD32 ithread_mutex_lock(void *mutex) { (void)mutex; return 0; }
++WORD32 ithread_mutex_unlock(void *mutex) { (void)mutex; return 0; }
++void ithread_yield(void) { }
++void ithread_sleep(UWORD32 u4_time) { (void)u4_time; }
++void ithread_msleep(UWORD32 u4_time_ms) { (void)u4_time_ms; }
++void ithread_usleep(UWORD32 u4_time_us) { (void)u4_time_us; }
++UWORD32 ithread_get_sem_struct_size(void) { return 4; }
++WORD32 ithread_sem_init(void *sem, WORD32 pshared, UWORD32 value)
++{ (void)sem; (void)pshared; (void)value; return 0; }
++WORD32 ithread_sem_post(void *sem) { (void)sem; return 0; }
++WORD32 ithread_sem_wait(void *sem) { (void)sem; return 0; }
++WORD32 ithread_sem_destroy(void *sem) { (void)sem; return 0; }
++WORD32 ithread_set_affinity(WORD32 core_id) { (void)core_id; return 1; }
++void ithread_set_name(CHAR *pc_thread_name) { (void)pc_thread_name; }
++WORD32 ithread_get_cond_struct_size(void) { return 4; }
++WORD32 ithread_cond_init(void *cond) { (void)cond; return 0; }
++WORD32 ithread_cond_destroy(void *cond) { (void)cond; return 0; }
++WORD32 ithread_cond_wait(void *cond, void *mutex) { (void)cond; (void)mutex; return 0; }
++WORD32 ithread_cond_signal(void *cond) { (void)cond; return 0; }
++UWORD32 ithread_get_cond_size(void) { return 4; }
++WORD32 ithread_cond_broadcast(void *cond) { (void)cond; return 0; }
++
++#else /* upstream pthread implementation */
+ #include <sys/types.h>
+ 
+ 
+@@ -244,3 +284,5 @@
+ {
+     return pthread_cond_broadcast((pthread_cond_t *)cond);
+ }
++
++#endif /* FF_AVC_GLUE */
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ff_function_selector.c libavc/decoder/ff_function_selector.c
+--- libavc/decoder/ff_function_selector.c	1970-01-01 01:00:00
++++ libavc/decoder/ff_function_selector.c	2026-12-20 18:33:28
+@@ -0,0 +1,32 @@
++/*
++ * ff_function_selector.c - FastForward architecture selector for the
++ * libavc decoder: generic C only (68k under SAS/C, and host harnesses).
++ * Mirrors decoder/riscv/ih264d_function_selector.c from upstream.
++ *
++ * Distributed under the Apache License 2.0, like libavc.
++ */
++
++#include <stddef.h>
++#include <string.h>
++
++#include "ih264_typedefs.h"
++#include "iv.h"
++#include "ivd.h"
++#include "ih264_defs.h"
++#include "ih264_size_defs.h"
++#include "ih264_error.h"
++#include "ih264_trans_quant_itrans_iquant.h"
++#include "ih264_inter_pred_filters.h"
++
++#include "ih264d_structs.h"
++#include "ih264d_function_selector.h"
++
++void ih264d_init_function_ptr(dec_struct_t *ps_codec)
++{
++    ih264d_init_function_ptr_generic(ps_codec);
++}
++
++void ih264d_init_arch(dec_struct_t *ps_codec)
++{
++    ps_codec->e_processor_arch = ARCH_NA;
++}
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ih264d.h libavc/decoder/ih264d.h
+--- libavc/decoder/ih264d.h	2026-12-22 18:52:05
++++ libavc/decoder/ih264d.h	2026-12-20 18:28:51
+@@ -80,7 +80,7 @@
+ 
+     IH264D_VID_HDR_DEC_NUM_FRM_BUF_NOT_SUFFICIENT   = IVD_DUMMY_ELEMENT_FOR_CODEC_EXTENSIONS + 1,
+     IH264D_FRAME_INFO_OP_BUF_NULL,
+-    IH264D_INSUFFICIENT_METADATA_BUFFER,
++    IH264D_INSUFFICIENT_METADATA_BUFFER
+ 
+ }IH264D_ERROR_CODES_T;
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ih264d_api.c libavc/decoder/ih264d_api.c
+--- libavc/decoder/ih264d_api.c	2026-12-22 18:52:05
++++ libavc/decoder/ih264d_api.c	2026-12-20 18:49:36
+@@ -103,7 +103,13 @@
+ #define CODEC_RELEASE_VER       "05.00"
+ #define CODEC_VENDOR            "ITTIAM"
+ #define MAXVERSION_STRLEN       511
+-#ifdef ANDROID
++#if defined(__SASC) || defined(FF_AVC_GLUE)
++/* FastForward: no snprintf/strnlen in a LoadSeg plugin; fixed string. */
++#define VERSION(version_string, codec_name, codec_release_type, codec_release_ver, codec_vendor)    \
++    strcpy(version_string, "@(#)Id:" codec_name "_" codec_release_type " Ver:"                    \
++           codec_release_ver " Released by " codec_vendor " (FastForward)")
++#define strnlen(s, n) strlen(s)
++#elif defined(ANDROID)
+ #define VERSION(version_string, codec_name, codec_release_type, codec_release_ver, codec_vendor)    \
+     snprintf(version_string, MAXVERSION_STRLEN,                                                     \
+              "@(#)Id:%s_%s Ver:%s Released by %s",                                                  \
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ih264d_deblocking.h libavc/decoder/ih264d_deblocking.h
+--- libavc/decoder/ih264d_deblocking.h	2026-12-22 18:52:05
++++ libavc/decoder/ih264d_deblocking.h	2026-12-20 19:17:28
+@@ -74,22 +74,22 @@
+                 const UWORD8 u1_cur_fld,
+                 const UWORD8 u1_extra_top_edge);
+ void ih264d_deblock_mb_mbaff(dec_struct_t *ps_dec,
+-                             tfr_ctxt_t * const ps_tfr_cxt,
+-                             const WORD8 i1_cb_qp_idx_ofst,
+-                             const WORD8 i1_cr_qp_idx_ofst,
+-                             deblk_mb_t * const ps_cur_mb,
++                             tfr_ctxt_t * ps_tfr_cxt,
++                             WORD8 i1_cb_qp_idx_ofst,
++                             WORD8 i1_cr_qp_idx_ofst,
++                             deblk_mb_t * ps_cur_mb,
+                              WORD32 i4_strd_y,
+                              WORD32 i4_strd_uv,
+-                             deblk_mb_t * const ps_top_mb,
+-                             deblk_mb_t * const ps_left_mb,
+-                             const UWORD8 u1_cur_fld,
+-                             const UWORD8 u1_extra_top_edge);
++                             deblk_mb_t * ps_top_mb,
++                             deblk_mb_t * ps_left_mb,
++                             UWORD8 u1_cur_fld,
++                             UWORD8 u1_extra_top_edge);
+ 
+-void ih264d_deblock_picture_mbaff(dec_struct_t * const ps_dec);
++void ih264d_deblock_picture_mbaff(dec_struct_t * ps_dec);
+ 
+-void ih264d_deblock_picture_non_mbaff(dec_struct_t * const ps_dec);
++void ih264d_deblock_picture_non_mbaff(dec_struct_t * ps_dec);
+ 
+-void ih264d_deblock_picture_progressive(dec_struct_t * const ps_dec);
++void ih264d_deblock_picture_progressive(dec_struct_t * ps_dec);
+ 
+ void ih264d_compute_bs_mbaff(dec_struct_t * ps_dec,
+                              dec_mb_info_t * ps_cur_mb_info,
+@@ -155,9 +155,9 @@
+                                            UWORD32 u4_cur_mb_top);
+ 
+ void ih264d_deblock_mb_nonmbaff(dec_struct_t *ps_dec,
+-                                tfr_ctxt_t * const ps_tfr_cxt,
+-                                const WORD8 i1_cb_qp_idx_ofst,
+-                                const WORD8 i1_cr_qp_idx_ofst,
++                                tfr_ctxt_t * ps_tfr_cxt,
++                                WORD8 i1_cb_qp_idx_ofst,
++                                WORD8 i1_cr_qp_idx_ofst,
+                                 WORD32 i4_strd_y,
+                                 WORD32 i4_strd_uv);
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ih264d_debug.h libavc/decoder/ih264d_debug.h
+--- libavc/decoder/ih264d_debug.h	2026-12-22 18:52:05
++++ libavc/decoder/ih264d_debug.h	2026-12-20 18:29:02
+@@ -33,7 +33,10 @@
+  * \author  AI
+  **************************************************************************
+  */
+-#ifdef DEBUG_DEC
++#if defined(__SASC) || defined(FF_AVC_GLUE)
++/* FastForward: C89 has no variadic macros */
++#define H264_DEC_DEBUG_PRINT (void)
++#elif defined(DEBUG_DEC)
+ #define H264_DEC_DEBUG_PRINT(...) printf("\n[H264_DEBUG] %s/%d:: ", __FUNCTION__, __LINE__);printf(__VA_ARGS__)
+ #else //DEBUG_DEC
+ #define H264_DEC_DEBUG_PRINT(...) {}
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ih264d_defs.h libavc/decoder/ih264d_defs.h
+--- libavc/decoder/ih264d_defs.h	2026-12-22 18:52:05
++++ libavc/decoder/ih264d_defs.h	2026-12-20 18:29:02
+@@ -34,7 +34,7 @@
+  *
+  ************************************************************************
+  */
+-#include <stdint.h>
++#include "ih264_typedefs.h" /* FastForward: was <stdint.h> */
+ 
+ #define H264_MAX_FRAME_WIDTH                4096
+ #define H264_MAX_FRAME_HEIGHT               4096
+@@ -268,8 +268,14 @@
+ #define H264_MUTEX_LOCK(lock)
+ #define H264_MUTEX_UNLOCK(lock)
+ 
++#if defined(__SASC) || defined(FF_AVC_GLUE)
++/* FastForward: C89 has no variadic macros */
++#define DEBUG_THREADS_PRINTF (void)
++#define DEBUG_PERF_PRINTF (void)
++#else
+ #define DEBUG_THREADS_PRINTF(...)
+ #define DEBUG_PERF_PRINTF(...)
++#endif
+ 
+ /** Profile Types*/
+ #define BASE_PROFILE_IDC    66
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ih264d_process_bslice.c libavc/decoder/ih264d_process_bslice.c
+--- libavc/decoder/ih264d_process_bslice.c	2026-12-22 18:52:05
++++ libavc/decoder/ih264d_process_bslice.c	2026-12-20 18:55:18
+@@ -1388,17 +1388,17 @@
+         /* reference list to handle of errors        */
+         {
+             UWORD8 u1_i;
+-            pic_buffer_t ref_pic;
++            pic_buffer_t *ps_ref_pic; /* FastForward: pointer, not a ~20 KB copy */
+ 
+-            ref_pic = *(ps_dpb_mgr->ps_init_dpb[0][0] + MAX_REF_BUFS);
++            ps_ref_pic = ps_dpb_mgr->ps_init_dpb[0][0] + MAX_REF_BUFS;
+ 
+-            if(NULL == ref_pic.pu1_buf1)
++            if(NULL == ps_ref_pic->pu1_buf1)
+             {
+-                ref_pic = *ps_dec->ps_cur_pic;
++                ps_ref_pic = ps_dec->ps_cur_pic;
+             }
+             for(u1_i = u1_L0; u1_i < u1_max_ref_idx_l0; u1_i++)
+             {
+-                *ps_ref_pic_buf_lx = ref_pic;
++                *ps_ref_pic_buf_lx = *ps_ref_pic;
+                 ps_ref_pic_buf_lx++;
+             }
+         }
+@@ -1415,17 +1415,17 @@
+     /* reference list to handle of errors        */
+     {
+         UWORD8 u1_i;
+-        pic_buffer_t ref_pic;
++        pic_buffer_t *ps_ref_pic; /* FastForward: pointer, not a ~20 KB copy */
+ 
+-        ref_pic = *(ps_dpb_mgr->ps_init_dpb[0][0]);
++        ps_ref_pic = ps_dpb_mgr->ps_init_dpb[0][0];
+ 
+-        if(NULL == ref_pic.pu1_buf1)
++        if(NULL == ps_ref_pic->pu1_buf1)
+         {
+-            ref_pic = *ps_dec->ps_cur_pic;
++            ps_ref_pic = ps_dec->ps_cur_pic;
+         }
+         for(u1_i = u1_L0; u1_i < u1_max_ref_idx_l0; u1_i++)
+         {
+-            *ps_ref_pic_buf_lx = ref_pic;
++            *ps_ref_pic_buf_lx = *ps_ref_pic;
+             ps_ref_pic_buf_lx++;
+         }
+     }
+@@ -1499,17 +1499,17 @@
+             /* reference list to handle of errors        */
+             {
+                 UWORD8 u1_i;
+-                pic_buffer_t ref_pic;
++                pic_buffer_t *ps_ref_pic; /* FastForward: pointer, not a ~20 KB copy */
+ 
+-                ref_pic = *(ps_dpb_mgr->ps_init_dpb[0][0] + MAX_REF_BUFS);
++                ps_ref_pic = ps_dpb_mgr->ps_init_dpb[0][0] + MAX_REF_BUFS;
+ 
+-                if(NULL == ref_pic.pu1_buf1)
++                if(NULL == ps_ref_pic->pu1_buf1)
+                 {
+-                    ref_pic = *ps_dec->ps_cur_pic;
++                    ps_ref_pic = ps_dec->ps_cur_pic;
+                 }
+                 for(u1_i = u1_L1; u1_i < u1_max_ref_idx_l1; u1_i++)
+                 {
+-                    *ps_ref_pic_buf_lx = ref_pic;
++                    *ps_ref_pic_buf_lx = *ps_ref_pic;
+                     ps_ref_pic_buf_lx++;
+                 }
+             }
+@@ -1526,17 +1526,17 @@
+         /* reference list to handle of errors        */
+         {
+             UWORD8 u1_i;
+-            pic_buffer_t ref_pic;
++            pic_buffer_t *ps_ref_pic; /* FastForward: pointer, not a ~20 KB copy */
+ 
+-            ref_pic = *(ps_dpb_mgr->ps_init_dpb[0][0]);
++            ps_ref_pic = ps_dpb_mgr->ps_init_dpb[0][0];
+ 
+-            if(NULL == ref_pic.pu1_buf1)
++            if(NULL == ps_ref_pic->pu1_buf1)
+             {
+-                ref_pic = *ps_dec->ps_cur_pic;
++                ps_ref_pic = ps_dec->ps_cur_pic;
+             }
+             for(u1_i = u1_L1; u1_i < u1_max_ref_idx_l1; u1_i++)
+             {
+-                *ps_ref_pic_buf_lx = ref_pic;
++                *ps_ref_pic_buf_lx = *ps_ref_pic;
+                 ps_ref_pic_buf_lx++;
+             }
+         }
+@@ -1545,7 +1545,9 @@
+         /* of list 1                                                            */
+         {
+             struct pic_buffer_t *ps_ref_pic1_buf_l0, *ps_ref_pic1_buf_l1;
+-            struct pic_buffer_t s_ref_pic1_buf_temp;
++            /* FastForward: swap in small pieces, no ~20 KB stack temp. */
++            UWORD8 au1_swap_tmp[64];
++            UWORD32 u4_swap_off, u4_swap_len;
+ 
+             ps_ref_pic1_buf_l0 = ps_dpb_mgr->ps_init_dpb[0][0];
+             ps_ref_pic1_buf_l1 = ps_dpb_mgr->ps_init_dpb[1][0];
+@@ -1567,12 +1569,20 @@
+                 }
+                 if(1 == i_swap)
+                 {
+-                    memcpy(&s_ref_pic1_buf_temp, &ps_ref_pic1_buf_l1[1],
+-                           sizeof(struct pic_buffer_t));
+-                    memcpy(&ps_ref_pic1_buf_l1[1], &ps_ref_pic1_buf_l1[0],
+-                           sizeof(struct pic_buffer_t));
+-                    memcpy(&ps_ref_pic1_buf_l1[0], &s_ref_pic1_buf_temp,
+-                           sizeof(struct pic_buffer_t));
++                    for(u4_swap_off = 0;
++                        u4_swap_off < sizeof(struct pic_buffer_t);
++                        u4_swap_off += u4_swap_len)
++                    {
++                        UWORD8 *pu1_a = (UWORD8 *)&ps_ref_pic1_buf_l1[0] + u4_swap_off;
++                        UWORD8 *pu1_b = (UWORD8 *)&ps_ref_pic1_buf_l1[1] + u4_swap_off;
++
++                        u4_swap_len = sizeof(struct pic_buffer_t) - u4_swap_off;
++                        if(u4_swap_len > sizeof(au1_swap_tmp))
++                            u4_swap_len = sizeof(au1_swap_tmp);
++                        memcpy(au1_swap_tmp, pu1_b, u4_swap_len);
++                        memcpy(pu1_b, pu1_a, u4_swap_len);
++                        memcpy(pu1_a, au1_swap_tmp, u4_swap_len);
++                    }
+                 }
+             }
+         }
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ih264d_process_pslice.c libavc/decoder/ih264d_process_pslice.c
+--- libavc/decoder/ih264d_process_pslice.c	2026-12-22 18:52:05
++++ libavc/decoder/ih264d_process_pslice.c	2026-12-20 18:55:18
+@@ -1112,17 +1112,17 @@
+         /* reference list to handle of errors        */
+         {
+             UWORD8 u1_i;
+-            pic_buffer_t ref_pic;
++            pic_buffer_t *ps_ref_pic; /* FastForward: pointer, not a ~20 KB copy */
+ 
+-            ref_pic = *(ps_dpb_mgr->ps_init_dpb[0][0] + MAX_REF_BUFS);
++            ps_ref_pic = ps_dpb_mgr->ps_init_dpb[0][0] + MAX_REF_BUFS;
+ 
+-            if(NULL == ref_pic.pu1_buf1)
++            if(NULL == ps_ref_pic->pu1_buf1)
+             {
+-                ref_pic = *ps_dec->ps_cur_pic;
++                ps_ref_pic = ps_dec->ps_cur_pic;
+             }
+             for(u1_i = u1_L0; u1_i < u1_max_ref_idx_l0; u1_i++)
+             {
+-                *ps_ref_pic_buf_lx = ref_pic;
++                *ps_ref_pic_buf_lx = *ps_ref_pic;
+                 ps_ref_pic_buf_lx++;
+             }
+         }
+@@ -1138,17 +1138,17 @@
+     /* reference list to handle of errors        */
+     {
+         UWORD8 u1_i;
+-        pic_buffer_t ref_pic;
++        pic_buffer_t *ps_ref_pic; /* FastForward: pointer, not a ~20 KB copy */
+ 
+-        ref_pic = *(ps_dpb_mgr->ps_init_dpb[0][0]);
++        ps_ref_pic = ps_dpb_mgr->ps_init_dpb[0][0];
+ 
+-        if(NULL == ref_pic.pu1_buf1)
++        if(NULL == ps_ref_pic->pu1_buf1)
+         {
+-            ref_pic = *ps_dec->ps_cur_pic;
++            ps_ref_pic = ps_dec->ps_cur_pic;
+         }
+         for(u1_i = u1_L0; u1_i < u1_max_ref_idx_l0; u1_i++)
+         {
+-            *ps_ref_pic_buf_lx = ref_pic;
++            *ps_ref_pic_buf_lx = *ps_ref_pic;
+             ps_ref_pic_buf_lx++;
+         }
+     }
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ih264d_structs.h libavc/decoder/ih264d_structs.h
+--- libavc/decoder/ih264d_structs.h	2026-12-22 18:52:05
++++ libavc/decoder/ih264d_structs.h	2026-12-20 18:28:51
+@@ -127,7 +127,7 @@
+     PROC_INIT,
+     PROC_START,
+     PROC_IN_PROGRESS,
+-    PROC_DONE,
++    PROC_DONE
+ } proc_state_t;
+ 
+ /** Structure for the MV bank */
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ih264d_thread_compute_bs.c libavc/decoder/ih264d_thread_compute_bs.c
+--- libavc/decoder/ih264d_thread_compute_bs.c	2026-12-22 18:52:05
++++ libavc/decoder/ih264d_thread_compute_bs.c	2026-12-20 18:29:33
+@@ -445,8 +445,10 @@
+                     ithread_yield();
+                 }
+             }
++#if !defined(__SASC) && !defined(FF_AVC_GLUE) /* FastForward: names a debug-only variable */
+             DEBUG_THREADS_PRINTF("waiting for mb mapcur_dec_mb_num = %d,ps_dec->u2_cur_mb_addr  = %d\n",u2_cur_dec_mb_num,
+                             ps_dec->u2_cur_mb_addr);
++#endif
+ 
+         }
+     }
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ih264d_thread_parse_decode.c libavc/decoder/ih264d_thread_parse_decode.c
+--- libavc/decoder/ih264d_thread_parse_decode.c	2026-12-22 18:52:05
++++ libavc/decoder/ih264d_thread_parse_decode.c	2026-12-20 18:29:33
+@@ -490,8 +490,10 @@
+                 nop_cnt = 8*128;
+                 ithread_yield();
+             }
++#if !defined(__SASC) && !defined(FF_AVC_GLUE) /* FastForward: names a debug-only variable */
+             DEBUG_THREADS_PRINTF("waiting for mb mapcur_dec_mb_num = %d,ps_dec->u4_cur_mb_addr  = %d\n",u2_cur_dec_mb_num,
+                             ps_dec->u4_cur_mb_addr);
++#endif
+ 
+         }
+     }
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/iv.h libavc/decoder/iv.h
+--- libavc/decoder/iv.h	2026-12-22 18:52:05
++++ libavc/decoder/iv.h	2026-12-20 18:28:51
+@@ -62,7 +62,7 @@
+ typedef enum {
+     IV_STATUS_NA                                = 0x7FFFFFFF,
+     IV_SUCCESS                                  = 0x0,
+-    IV_FAIL                                     = 0x1,
++    IV_FAIL                                     = 0x1
+ }IV_API_CALL_STATUS_T;
+ 
+ 
+@@ -130,13 +130,13 @@
+     IV_INTERLACED_FRAME                     = 0x3,
+     IV_INTERLACED_TOPFIELD                  = 0x4,
+     IV_INTERLACED_BOTTOMFIELD               = 0x5,
+-    IV_CONTENTTYPE_DEFAULT                  = IV_PROGRESSIVE,
++    IV_CONTENTTYPE_DEFAULT                  = IV_PROGRESSIVE
+ }IV_CONTENT_TYPE_T;
+ 
+ /* IV_API_COMMAND_TYPE_T:API command type                                   */
+ typedef enum {
+     IV_CMD_NA                           = 0x7FFFFFFF,
+-    IV_CMD_DUMMY_ELEMENT                = 0x4,
++    IV_CMD_DUMMY_ELEMENT                = 0x4
+ }IV_API_COMMAND_TYPE_T;
+ 
+ /*****************************************************************************/
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md libavc/decoder/ivd.h libavc/decoder/ivd.h
+--- libavc/decoder/ivd.h	2026-12-22 18:52:05
++++ libavc/decoder/ivd.h	2026-12-20 18:28:51
+@@ -98,7 +98,7 @@
+ {
+     SOC_NA                  = 0x7FFFFFFF,
+     SOC_GENERIC             = 0x0,
+-    SOC_HISI_37X            = 0x100,
++    SOC_HISI_37X            = 0x100
+ }IVD_SOC_T;
+ 
+ /* IVD_FRAME_SKIP_MODE_T:Skip mode Enumeration                               */
+@@ -113,7 +113,7 @@
+     IVD_SKIP_PB                                 = 0x6,
+     IVD_SKIP_IPB                                = 0x7,
+     IVD_SKIP_IDR                                = 0x8,
+-    IVD_SKIP_DEFAULT                            = IVD_SKIP_NONE,
++    IVD_SKIP_DEFAULT                            = IVD_SKIP_NONE
+ }IVD_FRAME_SKIP_MODE_T;
+ 
+ /* IVD_VIDEO_DECODE_MODE_T: Set decoder to decode either frame worth of data */
+@@ -126,7 +126,7 @@
+     IVD_DECODE_FRAME                            = 0x0,
+ 
+     /* This enables the codec to decode header only */
+-    IVD_DECODE_HEADER                           = 0x1,
++    IVD_DECODE_HEADER                           = 0x1
+ 
+ 
+ 
+@@ -142,7 +142,7 @@
+     IVD_DISPLAY_FRAME_OUT                       = 0x0,
+ 
+     /* To set codec to fill output buffers in decode order */
+-    IVD_DECODE_FRAME_OUT                        = 0x1,
++    IVD_DECODE_FRAME_OUT                        = 0x1
+ }IVD_DISPLAY_FRAME_OUT_MODE_T;
+ 
+ 
+@@ -252,7 +252,7 @@
+     IVD_DEC_FRM_SKIPPED                         = 0x29,
+     IVD_RES_CHANGED                             = 0x2a,
+     IVD_MEM_ALLOC_FAILED                        = 0x2b,
+-    IVD_DUMMY_ELEMENT_FOR_CODEC_EXTENSIONS      = 0xD0,
++    IVD_DUMMY_ELEMENT_FOR_CODEC_EXTENSIONS      = 0xD0
+ }IVD_ERROR_CODES_T;
+ 
+ 

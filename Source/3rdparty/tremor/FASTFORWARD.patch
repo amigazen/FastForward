@@ -1,0 +1,737 @@
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/codebook.c tremor/codebook.c
+--- tremor/codebook.c	2026-12-22 18:52:04
++++ tremor/codebook.c	2026-06-14 15:48:29
+@@ -219,9 +219,46 @@
+ }
+ 
+ /* returns 0 on OK or -1 on eof *************************************/
++#ifdef __SASC
++/* SAS/C is C89 and rejects the C99 variable-length stack arrays
++ * (long entry[step]; ogg_int32_t *t[step];) used by the upstream
++ * two-pass implementation below. Each output cell a[i*step+j] is
++ * written exactly once, and the codewords are still consumed in the
++ * same bitstream order (j = 0..step-1), so the decode and the
++ * interleaved accumulation can be folded into a single pass with no
++ * temporary arrays. This produces bit-identical results without VLAs,
++ * alloca() or heap allocation in the hot residue-decode path. */
+ long vorbis_book_decodevs_add(codebook *book,ogg_int32_t *a,
+ 			      oggpack_buffer *b,int n,int point){
+   int step=n/book->dim;
++  int i,j;
++  long entry;
++  ogg_int32_t *t;
++  int shift=point-book->binarypoint;
++
++  if(shift>=0){
++    for(j=0;j<step;j++){
++      entry=decode_packed_entry_number(book,b);
++      if(entry==-1)return(-1);
++      t = book->valuelist+entry*book->dim;
++      for(i=0;i<book->dim;i++)
++	a[i*step+j]+=t[i]>>shift;
++    }
++  }else{
++    for(j=0;j<step;j++){
++      entry=decode_packed_entry_number(book,b);
++      if(entry==-1)return(-1);
++      t = book->valuelist+entry*book->dim;
++      for(i=0;i<book->dim;i++)
++	a[i*step+j]+=t[i]<<-shift;
++    }
++  }
++  return(0);
++}
++#else
++long vorbis_book_decodevs_add(codebook *book,ogg_int32_t *a,
++			      oggpack_buffer *b,int n,int point){
++  int step=n/book->dim;
+   long entry[step];
+   ogg_int32_t *t[step];
+   int i,j,o;
+@@ -248,6 +285,7 @@
+   }
+   return(0);
+ }
++#endif /* __SASC */
+ 
+ long vorbis_book_decodev_add(codebook *book,ogg_int32_t *a,
+ 			     oggpack_buffer *b,int n,int point){
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/ff_tremor_alloc.c tremor/ff_tremor_alloc.c
+--- tremor/ff_tremor_alloc.c	1970-01-01 01:00:00
++++ tremor/ff_tremor_alloc.c	2026-06-14 15:48:29
+@@ -0,0 +1,269 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * SPDX-FileCopyrightText: Copyright 2026 amigazen project
++ *
++ * ff_tremor_alloc.c - SAS/C stdlib glue for Tremor.
++ *
++ * Tremor's bitwise.c / framing.c / codebook.c / ... call _ogg_calloc
++ * etc., which os_types.h would normally expand to the C runtime's
++ * malloc / calloc / realloc / free. A LoadSeg'd FastForward plugin
++ * does not pull sc.lib startup in, so those symbols would be
++ * undefined at link time (slink: "Undefined symbol _calloc").
++ *
++ * Under __SASC, os_types.h instead expands the four _ogg_* macros to
++ * the four wrappers below, which:
++ *
++ *   - prefix every block with a 4-byte size header so we can satisfy
++ *     free() and realloc() given only the user pointer (FFHost's
++ *     fh_Free needs the original size, exec.library's FreeMem needs
++ *     it too);
++ *   - prefer ff_TremorHost->fh_Alloc / fh_Free when a plugin has
++ *     published its FFHost (it must be set before the first
++ *     allocation - see ff_tremor_alloc.h);
++ *   - fall through to exec.library AllocMem / FreeMem when no host
++ *     is published, so the Tremor objects still link cleanly in
++ *     stand-alone tests.
++ *
++ * Not implemented as a generic Amiga "tracking allocator" - the
++ * size header is the only book-keeping kept and there is no free
++ * list / arena. Tremor uses its own pool for buffer reuse, so the
++ * raw allocator only sees a handful of long-lived objects per
++ * stream (ogg_sync_state, ogg_buffer_state, ogg_stream_state and a
++ * couple of small per-page reference fragments).
++ *
++ * This file also carries libc fill-ins for routines Tremor uses but
++ * that live in sc.lib rather than SAS/C's inline set: memchr (Ogg sync
++ * scan), abs / labs (codebook and floor math) and qsort (codebook /
++ * floor setup sorts). Routines SAS/C *does* inline (memset, memcpy,
++ * memcmp, strlen, strcpy, strcat, ...) need no help and are NOT
++ * redefined here.
++ */
++
++#include <exec/types.h>
++#include <exec/memory.h>
++#include <proto/exec.h>
++
++#include <libraries/ffplugin.h>
++
++#include "ff_tremor_alloc.h"
++
++struct FFHost *ff_TremorHost = NULL;
++
++/* Header is one ULONG (4 bytes) carrying the total allocation size
++ * including the header itself. Returned user pointer is just past
++ * the header; on free we step back one ULONG to recover the size. */
++#define FF_TREMOR_HEADER ((ULONG)sizeof(ULONG))
++
++static APTR
++ff_tremor_raw_alloc(ULONG bytes, ULONG flags)
++{
++    ULONG  total;
++    ULONG *p;
++
++    total = bytes + FF_TREMOR_HEADER;
++    if (ff_TremorHost != NULL) {
++        p = (ULONG *)ff_TremorHost->fh_Alloc(total, flags);
++    } else {
++        p = (ULONG *)AllocMem(total, flags);
++    }
++    if (p == NULL) {
++        return NULL;
++    }
++    p[0] = total;
++    return (APTR)(p + 1);
++}
++
++static void
++ff_tremor_raw_free(APTR ptr)
++{
++    ULONG *p;
++    ULONG  total;
++
++    if (ptr == NULL) {
++        return;
++    }
++    p = ((ULONG *)ptr) - 1;
++    total = p[0];
++    if (ff_TremorHost != NULL) {
++        ff_TremorHost->fh_Free((APTR)p, total);
++    } else {
++        FreeMem((APTR)p, total);
++    }
++}
++
++APTR
++ff_tremor_malloc(ULONG bytes)
++{
++    if (bytes == 0) {
++        return NULL;
++    }
++    return ff_tremor_raw_alloc(bytes, MEMF_ANY);
++}
++
++APTR
++ff_tremor_calloc(ULONG count, ULONG size)
++{
++    ULONG total;
++
++    if (count == 0 || size == 0) {
++        return NULL;
++    }
++    /* Tremor never asks for huge allocations, but be defensive
++     * anyway: if the multiplication overflows a ULONG, refuse. */
++    total = count * size;
++    if (count != 0 && (total / count) != size) {
++        return NULL;
++    }
++    return ff_tremor_raw_alloc(total, MEMF_ANY | MEMF_CLEAR);
++}
++
++APTR
++ff_tremor_realloc(APTR ptr, ULONG bytes)
++{
++    ULONG *p;
++    ULONG  old_total;
++    ULONG  old_user;
++    ULONG  copy;
++    APTR   np;
++    UBYTE *src;
++    UBYTE *dst;
++
++    if (ptr == NULL) {
++        return ff_tremor_malloc(bytes);
++    }
++    if (bytes == 0) {
++        ff_tremor_raw_free(ptr);
++        return NULL;
++    }
++    p         = ((ULONG *)ptr) - 1;
++    old_total = p[0];
++    old_user  = old_total - FF_TREMOR_HEADER;
++    np = ff_tremor_raw_alloc(bytes, MEMF_ANY);
++    if (np == NULL) {
++        return NULL;
++    }
++    copy = (old_user < bytes) ? old_user : bytes;
++    src  = (UBYTE *)ptr;
++    dst  = (UBYTE *)np;
++    /* CopyMem is fine here but we avoid pulling extra symbols when
++     * the caller already linked exec.library; a tight byte loop is
++     * small and safe. Tremor reallocations are infrequent. */
++    while (copy != 0) {
++        *dst++ = *src++;
++        --copy;
++    }
++    ff_tremor_raw_free(ptr);
++    return np;
++}
++
++void
++ff_tremor_free(APTR ptr)
++{
++    ff_tremor_raw_free(ptr);
++}
++
++/* ------------------------------------------------------------------
++ * libc fill-ins
++ * ------------------------------------------------------------------
++ *
++ * SAS/C 6.58 emits inline pragmas for the very common string.h /
++ * mem*() routines, but memchr() is not in that inline set, so a
++ * LoadSeg'd plugin link fails with "Undefined symbol _memchr"
++ * (Tremor's framing.c uses memchr to find the next 'O' (Ogg sync)
++ * byte during pageseek). Provide a small C89 implementation so we
++ * stay free of sc.lib at link time.
++ *
++ * Signature matches ISO C: void *memchr(const void *s, int c,
++ * size_t n). On Amiga / SAS/C, size_t is typedef'd to unsigned long
++ * so we accept ULONG; the compiler will accept either name.
++ */
++void *
++memchr(const void *s, int c, ULONG n)
++{
++    const UBYTE *p;
++    UBYTE        target;
++
++    p = (const UBYTE *)s;
++    target = (UBYTE)c;
++    while (n != 0) {
++        if (*p == target) {
++            return (void *)p;
++        }
++        ++p;
++        --n;
++    }
++    return NULL;
++}
++
++/* abs() / labs(): used by sharedbook.c (quantlist magnitudes) and the
++ * floor decoders (floor0.c uses labs() in its LSP-to-curve math,
++ * floor1.c uses abs() in its line renderer). SAS/C provides these via
++ * sc.lib, which a LoadSeg'd plugin does not link, so supply trivial
++ * branch-free-friendly C89 definitions here. */
++int
++abs(int n)
++{
++    return (n < 0) ? -n : n;
++}
++
++long
++labs(long n)
++{
++    return (n < 0) ? -n : n;
++}
++
++/* qsort(): Tremor sorts codebook codewords (sharedbook.c) and floor1
++ * X positions (floor1.c) at stream-setup time. The C runtime qsort is
++ * in sc.lib (unavailable to a LoadSeg plugin), so provide a self
++ * contained implementation. We use Shell sort with Knuth's
++ * (3k+1) gap sequence: it is in-place (no scratch heap allocation,
++ * important since this allocator's own free() relies on a size
++ * header), non-recursive (bounded stack), and easily fast enough for
++ * the few-hundred-element setup-time sorts Tremor performs. Element
++ * exchange is a byte-wise swap so any element size is handled. */
++void
++qsort(void *base, ULONG nmemb, ULONG size,
++      int (*compar)(const void *, const void *))
++{
++    UBYTE *arr;
++    ULONG  gap;
++    ULONG  i;
++    ULONG  j;
++
++    if (base == NULL || compar == NULL || size == 0 || nmemb < 2) {
++        return;
++    }
++    arr = (UBYTE *)base;
++
++    gap = 1;
++    while (gap < nmemb / 3) {
++        gap = gap * 3 + 1;
++    }
++
++    for (; gap >= 1; gap = (gap - 1) / 3) {
++        for (i = gap; i < nmemb; i++) {
++            for (j = i;
++                 j >= gap &&
++                 compar(arr + j * size, arr + (j - gap) * size) < 0;
++                 j -= gap) {
++                UBYTE *a;
++                UBYTE *b;
++                ULONG  k;
++
++                a = arr + j * size;
++                b = arr + (j - gap) * size;
++                k = size;
++                while (k != 0) {
++                    UBYTE t;
++
++                    t = *a;
++                    *a = *b;
++                    *b = t;
++                    ++a;
++                    ++b;
++                    --k;
++                }
++            }
++        }
++    }
++}
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/ff_tremor_alloc.h tremor/ff_tremor_alloc.h
+--- tremor/ff_tremor_alloc.h	1970-01-01 01:00:00
++++ tremor/ff_tremor_alloc.h	2026-06-14 15:48:29
+@@ -0,0 +1,39 @@
++/*
++ * SPDX-License-Identifier: BSD-2-Clause
++ * SPDX-FileCopyrightText: Copyright 2026 amigazen project
++ *
++ * ff_tremor_alloc.h - SAS/C glue for Tremor's libc allocator calls.
++ *
++ * Tremor's os_types.h normally maps _ogg_malloc / _ogg_calloc /
++ * _ogg_realloc / _ogg_free to the C runtime's malloc / calloc /
++ * realloc / free. FastForward plugins are LoadSeg'd objects without
++ * a hosted C runtime, so under __SASC os_types.h instead routes
++ * those four names to the wrappers declared here, which in turn ask
++ * the FFHost to allocate via its plugin-side allocator.
++ *
++ * The plugin opening Tremor must publish its FFHost into the global
++ * ff_TremorHost pointer before any Tremor call that allocates - in
++ * practice, set it as the first thing in OggOpen() / VorbisOpen().
++ * If two Tremor-using plugins live in one process they share the
++ * pointer; that is fine because every FFHost provided by the engine
++ * routes to the same shared allocator.
++ *
++ * If ff_TremorHost is NULL when an allocation happens the wrapper
++ * falls through to exec.library AllocMem / FreeMem so unit tests of
++ * the Tremor objects still link and run without a host.
++ */
++
++#ifndef FF_TREMOR_ALLOC_H
++#define FF_TREMOR_ALLOC_H
++
++#include <exec/types.h>
++#include <libraries/ffplugin.h>
++
++extern struct FFHost *ff_TremorHost;
++
++APTR ff_tremor_malloc(ULONG bytes);
++APTR ff_tremor_calloc(ULONG count, ULONG size);
++APTR ff_tremor_realloc(APTR ptr, ULONG bytes);
++void ff_tremor_free(APTR ptr);
++
++#endif /* FF_TREMOR_ALLOC_H */
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/floor0.c tremor/floor0.c
+--- tremor/floor0.c	2026-12-22 18:52:04
++++ tremor/floor0.c	2026-06-14 15:48:29
+@@ -145,7 +145,14 @@
+   int i;
+   int ampoffseti=ampoffset*4096;
+   int ampi=amp;
++#ifdef __SASC
++  /* SAS/C is C89 and has no variable-length arrays. m is bounded to the
++   * range 0 <= m < 256 (see the contract above), so a fixed-size stack
++   * buffer is always large enough. */
++  ogg_int32_t ilsp[256];
++#else
+   ogg_int32_t ilsp[m];
++#endif
+   /* lsp is in 8.24, range 0 to PI; coslook wants it in .16 0 to 1*/
+   for(i=0;i<m;i++){
+ #ifndef _LOW_ACCURACY_
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/info.c tremor/info.c
+--- tremor/info.c	2026-12-22 18:52:04
++++ tremor/info.c	2026-06-14 15:48:29
+@@ -45,7 +45,18 @@
+ static int tagcompare(const char *s1, const char *s2, int n){
+   int c=0;
+   while(c < n){
++#ifdef __SASC
++    /* FastForward plugins are linked without sc.lib. Avoid ctype's
++     * toupper() helper in the SAS/C build; Vorbis comment tags are
++     * ASCII identifiers, so local ASCII folding is sufficient. */
++    unsigned char a=(unsigned char)s1[c];
++    unsigned char b=(unsigned char)s2[c];
++    if(a>='a' && a<='z')a-=('a'-'A');
++    if(b>='a' && b<='z')b-=('a'-'A');
++    if(a != b)
++#else
+     if(toupper(s1[c]) != toupper(s2[c]))
++#endif
+       return !0;
+     c++;
+   }
+@@ -55,6 +66,26 @@
+ char *vorbis_comment_query(vorbis_comment *vc, char *tag, int count){
+   long i;
+   int found = 0;
++#ifdef __SASC
++  /* SAS/C is C89 and rejects the upstream variable-length fulltag[]
++   * below. There is no need to allocate or copy: compare the requested
++   * tag itself, then require the following byte in the comment to be
++   * '='. The returned pointer still skips TAG= exactly as upstream
++   * does. */
++  int tagchars = strlen(tag);
++  int taglen = tagchars+1; /* +1 for the = */
++
++  for(i=0;i<vc->comments;i++){
++    if(!tagcompare(vc->user_comments[i], tag, tagchars) &&
++       vc->user_comments[i][tagchars]=='='){
++      if(count == found)
++	return vc->user_comments[i] + taglen;
++      else
++	found++;
++    }
++  }
++  return NULL; /* didn't find anything */
++#else
+   int taglen = strlen(tag)+1; /* +1 for the = we append */
+   char fulltag[taglen+1];
+ 
+@@ -71,10 +102,23 @@
+     }
+   }
+   return NULL; /* didn't find anything */
++#endif
+ }
+ 
+ int vorbis_comment_query_count(vorbis_comment *vc, char *tag){
+   int i,count=0;
++#ifdef __SASC
++  /* Same C89 no-VLA prefix comparison as vorbis_comment_query(). */
++  int tagchars = strlen(tag);
++
++  for(i=0;i<vc->comments;i++){
++    if(!tagcompare(vc->user_comments[i], tag, tagchars) &&
++       vc->user_comments[i][tagchars]=='=')
++      count++;
++  }
++
++  return count;
++#else
+   int taglen = strlen(tag)+1; /* +1 for the = we append */
+   char fulltag[taglen+1];
+   strcpy(fulltag,tag);
+@@ -86,6 +130,7 @@
+   }
+ 
+   return count;
++#endif
+ }
+ 
+ void vorbis_comment_clear(vorbis_comment *vc){
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/mapping0.c tremor/mapping0.c
+--- tremor/mapping0.c	2026-12-22 18:52:04
++++ tremor/mapping0.c	2026-06-14 15:48:29
+@@ -191,14 +191,25 @@
+ //  ogg_int32_t **pcmbundle=(ogg_int32_t **)alloca(sizeof(*pcmbundle)*vi->channels);
+ //  int    *zerobundle=(int *)alloca(sizeof(*zerobundle)*vi->channels);
+ 
+-  ogg_int32_t *pcmbundle[vi->channels];
+-  int zerobundle[vi->channels];
+-  
+ //  int   *nonzero  =(int *)alloca(sizeof(*nonzero)*vi->channels);
+ //  void **floormemo=(void **)alloca(sizeof(*floormemo)*vi->channels);
+-  
++
++#ifdef __SASC
++  /* SAS/C is C89 and has no variable-length arrays. vi->channels comes
++   * from the 8-bit channel field of the Vorbis identification header,
++   * so it never exceeds 255; fixed-size stack arrays are always large
++   * enough and avoid per-frame heap traffic in this hot decode path. */
++  ogg_int32_t *pcmbundle[256];
++  int zerobundle[256];
++  int nonzero[256];
++  void *floormemo[256];
++#else
++  ogg_int32_t *pcmbundle[vi->channels];
++  int zerobundle[vi->channels];
++
+   int                   nonzero[vi->channels];
+   void                 *floormemo[vi->channels];
++#endif
+ 
+   /* time domain information decode (note that applying the
+      information would have to happen later; we'll probably add a
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/os.h tremor/os.h
+--- tremor/os.h	2026-12-22 18:52:04
++++ tremor/os.h	2026-06-14 15:48:29
+@@ -25,6 +25,13 @@
+ 
+ #  ifdef __GNUC__
+ #    define STIN static __inline__
++#  elif defined(__SASC)
++     /*
++      * SAS/C 6.58 is an ANSI C compiler and does not understand the
++      * C99 'inline' keyword. Tremor uses STIN only for small header
++      * helpers, so plain static functions are the portable fallback.
++      */
++#    define STIN static
+ #  elif _WIN32
+ #    define STIN static __inline
+ #  endif
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/os_types.h tremor/os_types.h
+--- tremor/os_types.h	2026-12-22 18:52:04
++++ tremor/os_types.h	2026-06-14 15:48:29
+@@ -27,10 +27,23 @@
+ 
+ /* make it easy on the folks that want to compile the libs with a
+    different malloc than stdlib */
+-#define _ogg_malloc  malloc
+-#define _ogg_calloc  calloc
+-#define _ogg_realloc realloc
+-#define _ogg_free    free
++#ifdef __SASC
++   /* SAS/C 6.58 LoadSeg'd plugin: no hosted C runtime, so route
++    * Tremor's stdlib allocator calls to the FFHost-backed wrappers
++    * in ff_tremor_alloc.c. The plugin must publish its FFHost into
++    * ff_TremorHost (see ff_tremor_alloc.h) before any Tremor entry
++    * point that allocates. */
++#  include "ff_tremor_alloc.h"
++#  define _ogg_malloc  ff_tremor_malloc
++#  define _ogg_calloc  ff_tremor_calloc
++#  define _ogg_realloc ff_tremor_realloc
++#  define _ogg_free    ff_tremor_free
++#else
++#  define _ogg_malloc  malloc
++#  define _ogg_calloc  calloc
++#  define _ogg_realloc realloc
++#  define _ogg_free    free
++#endif
+ 
+ #ifdef _WIN32 
+ 
+@@ -77,6 +90,28 @@
+    typedef int ogg_int32_t;
+    typedef unsigned int ogg_uint32_t;
+    typedef long long ogg_int64_t;
++
++#elif defined(__SASC)
++
++   /* SAS/C 6.58 on AmigaOS / 68k. SAS/C is C89 only and has no
++    * native 'long long'. Tremor uses ogg_int64_t in only two
++    * places that matter: ogg_packet.granulepos / packetno (used
++    * as opaque counters by the framing layer) and a 64-bit
++    * helper in misc.h MULT32 for high-accuracy fixed-point
++    * multiply. The framing layer is happy with a 32-bit value;
++    * the high-accuracy path is gated on _LOW_ACCURACY_ being
++    * undefined, so we force _LOW_ACCURACY_ to keep all the
++    * 64-bit multiplies 32-bit-clean for SAS/C. */
++#  ifndef _LOW_ACCURACY_
++#    define _LOW_ACCURACY_
++#  endif
++   typedef short          ogg_int16_t;
++   typedef long           ogg_int32_t;
++   typedef unsigned long  ogg_uint32_t;
++   /* 32-bit "ogg_int64_t" is enough for any granulepos value we
++    * care about (a 32-bit signed sample counter at 48 kHz still
++    * gives ~12 hours) and lets the codec compile under SAS/C. */
++   typedef long           ogg_int64_t;
+ 
+ #else
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/res012.c tremor/res012.c
+--- tremor/res012.c	2026-12-22 18:52:04
++++ tremor/res012.c	2026-06-14 15:48:29
+@@ -192,7 +192,14 @@
+   int partvals=n/samples_per_partition;
+   int partwords=(partvals+partitions_per_word-1)/partitions_per_word;
+ //  int ***partword=(int ***)alloca(ch*sizeof(*partword));
++#ifdef __SASC
++  /* SAS/C is C89: no variable-length arrays. The channel count is an
++   * 8-bit field in the Vorbis identification header, so ch never
++   * exceeds 255 and a fixed-size stack array is always sufficient. */
++  int **partword[256];
++#else
+   int **partword[ch];
++#endif
+ 
+   for(j=0;j<ch;j++)
+     partword[j]=(int **)_vorbis_block_alloc(vb,partwords*sizeof(*partword[j]));
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/sharedbook.c tremor/sharedbook.c
+--- tremor/sharedbook.c	2026-12-22 18:52:04
++++ tremor/sharedbook.c	2026-06-14 15:48:29
+@@ -331,7 +331,17 @@
+       n++;
+ 
+   {
++#ifdef __SASC
++  /* SAS/C is C89: no variable-length arrays. n (the number of used
++   * codebook entries) is unbounded for large books, so a fixed stack
++   * buffer is unsafe; allocate sortindex on the heap instead and free
++   * it on every exit path below. This is codebook setup, not a hot
++   * path. Consistent with the surrounding code, _ogg_malloc() is
++   * assumed to succeed. */
++  int *sortindex=(int *)_ogg_malloc((n>0?n:1)*sizeof(*sortindex));
++#else
+   int sortindex[n];
++#endif
+ 
+ 
+   c->entries=s->entries;
+@@ -355,9 +365,20 @@
+     /* perform sort */
+     ogg_uint32_t *codes=_make_words(s->lengthlist,s->entries,c->used_entries);
+ //    ogg_uint32_t **codep=(ogg_uint32_t **)alloca(sizeof(*codep)*n);
++#ifdef __SASC
++    /* SAS/C is C89: heap-allocate the per-entry pointer table instead
++     * of using a variable-length array (see note on sortindex above). */
++    ogg_uint32_t **codep=(ogg_uint32_t **)_ogg_malloc((n>0?n:1)*sizeof(*codep));
++#else
+     ogg_uint32_t *codep[n];  
++#endif
+   
+-    if(codes==NULL)goto err_out;
++    if(codes==NULL){
++#ifdef __SASC
++      _ogg_free(codep);
++#endif
++      goto err_out;
++    }
+ 
+     for(i=0;i<n;i++){
+       codes[i]=bitreverse(codes[i]);
+@@ -378,6 +399,9 @@
+     for(i=0;i<n;i++)
+       c->codelist[sortindex[i]]=codes[i];
+     _ogg_free(codes);
++#ifdef __SASC
++    _ogg_free(codep);
++#endif
+   }
+ 
+   
+@@ -439,8 +463,14 @@
+     }
+   }
+ 
++#ifdef __SASC
++  _ogg_free(sortindex);
++#endif
+   return(0);
+  err_out:
++#ifdef __SASC
++  _ogg_free(sortindex);
++#endif
+   vorbis_book_clear(c);
+   return(-1);
+ 
+diff -ruN --exclude=*.o --exclude=*.lnk --exclude=*.q --exclude=*.q.* --exclude=*.gst --exclude=FASTFORWARD.patch --exclude=FASTFORWARD_CHANGES.md tremor/vorbisfile.c tremor/vorbisfile.c
+--- tremor/vorbisfile.c	2026-12-22 18:52:04
++++ tremor/vorbisfile.c	2026-06-14 15:48:29
+@@ -59,7 +59,13 @@
+ 
+ /* read a little more data from the file/pipe into the ogg_sync framer */
+ static long _get_data(OggVorbis_File *vf){
++#ifndef __SASC
++  /* The matching "if(bytes==0 && errno)" check below is already
++   * commented out upstream, so this assignment is dead. In a LoadSeg'd
++   * FastForward plugin (no sc.lib) referencing errno would pull in an
++   * undefined _errno symbol, so drop it for the SAS/C build. */
+   errno=0;
++#endif
+   if(vf->datasource){
+     unsigned char *buffer=ogg_sync_bufferin(vf->oy,CHUNKSIZE);
+     long bytes=(vf->callbacks.read_func)(buffer,1,CHUNKSIZE,vf->datasource);
+@@ -655,12 +661,14 @@
+   return ret;
+ }
+ 
++#ifndef __SASC
+ /* if, eg, 64 bit stdio is configured by default, this will build with
+    fseek64 */
+ static int _fseek64_wrap(FILE *f,ogg_int64_t off,int whence){
+   if(f==NULL)return(-1);
+   return fseek(f,off,whence);
+ }
++#endif /* __SASC */
+ 
+ static int _ov_open1(void *f,OggVorbis_File *vf,char *initial,
+ 		     long ibytes, ov_callbacks callbacks){
+@@ -764,6 +772,11 @@
+   return _ov_open2(vf);
+ }
+ 
++#ifndef __SASC
++/* FastForward plugins use ov_open_callbacks() with host/plugin-owned
++ * data sources. The FILE * convenience wrappers below pull in stdio
++ * symbols (fread/fseek/fclose/ftell), which are not available in a
++ * LoadSeg'd SAS/C plugin linked without sc.lib. */
+ int ov_open(FILE *f,OggVorbis_File *vf,char *initial,long ibytes){
+   ov_callbacks callbacks = {
+     (size_t (*)(void *, size_t, size_t, void *))  fread,
+@@ -774,6 +787,7 @@
+ 
+   return ov_open_callbacks((void *)f, vf, initial, ibytes, callbacks);
+ }
++#endif /* __SASC */
+   
+ /* Only partially open the vorbis file; test for Vorbisness, and load
+    the headers for the first chain.  Do not seek (although test for
+@@ -786,6 +800,7 @@
+   return _ov_open1(f,vf,initial,ibytes,callbacks);
+ }
+ 
++#ifndef __SASC
+ int ov_test(FILE *f,OggVorbis_File *vf,char *initial,long ibytes){
+   ov_callbacks callbacks = {
+     (size_t (*)(void *, size_t, size_t, void *))  fread,
+@@ -796,6 +811,7 @@
+ 
+   return ov_test_callbacks((void *)f, vf, initial, ibytes, callbacks);
+ }
++#endif /* __SASC */
+   
+ int ov_test_open(OggVorbis_File *vf){
+   if(vf->ready_state!=PARTOPEN)return(OV_EINVAL);
