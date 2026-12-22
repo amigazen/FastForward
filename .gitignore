@@ -1,0 +1,44 @@
+*.uaem
+*.o
+*.debug
+Source/testfiles/*
+*/*.md
+*.txt
+# Build outputs in the source tree (release binaries live in SYS/)
+Source/**/*.info
+Source/**/*.library
+Source/**/*.gadget
+Source/**/*.codec
+Source/**/*.demux
+Source/**/*.sink
+Source/**/*.source
+Source/**/*.filter
+Source/**/*.visual
+# ...but not the player.gadget source folder (its binary is still ignored)
+!Source/player.gadget/
+Source/**/*.wasm
+Source/play/Play
+Source/RePlay/RePlay
+Source/examine/Examine
+Source/test_prg/TestFastForward
+Source/test_prg/abi_selftest
+Source/player.gadget/PlayerTest
+.DS_Store
+
+# Build leftovers in the pristine upstream trees
+upstream/**/.deps/
+upstream/**/.libs/
+upstream/**/*.lineno
+upstream/**/*.Plo
+upstream/**/*.Po
+upstream/**/*.lo
+upstream/**/*.la
+upstream/**/config.log
+upstream/**/config.status
+upstream/**/libtool
+upstream/**/stamp-h1
+upstream/**/autom4te.cache/
+
+# Wasm build scripts (kept local)
+Source/tools/build-wasm-on-linux.sh
+
