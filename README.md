@@ -32,11 +32,11 @@ filter graph for editors, sequencers and transcoders.
 
 *Demuxers* — `pcm.demux`, `mov.demux`, `avi.demux`, `cdxl.demux`, `au.demux`, `fpadpcm.demux`, `rm.demux`, `mpegaudio.demux`, `mpeg.demux`, `ts.demux`, `ogg.demux`, `flac.demux`, `mkv.demux`
 
-*Codecs* — `pcm.codec`, `ima4.codec`, `fpadpcm.codec`, `msadpcm.codec`, `dviadpcm.codec`, `mace.codec`, `mpegaudio.codec`, `mpegvideo.codec`, `vorbis.codec`, `cvid.codec`, `svq1.codec`, `msvc.codec`, `rpza.codec`, `smc.codec`, `qtrle.codec`, `cdxl.codec`, `ra144.codec`, `ra288.codec`
+*Codecs* — `pcm.codec`, `ima4.codec`, `fpadpcm.codec`, `msadpcm.codec`, `dviadpcm.codec`, `mace.codec`, `mpegaudio.codec`, `mpegvideo.codec`, `vorbis.codec`, `flac.codec`, `alac.codec`, `cvid.codec`, `svq1.codec`, `msvc.codec`, `rpza.codec`, `smc.codec`, `qtrle.codec`, `cdxl.codec`, `ra144.codec`, `ra288.codec`
 
 *Filters* — `volume.filter`, `fade.filter`
 
-*Sinks* — `audio.sink`, `ahi.sink`, `video.sink`, `ham.sink`, `null.sink`
+*Sinks* — `audio.sink`, `ahi.sink`, `planar.sink`, `rtg.sink`, `ham.sink`, `null.sink`
 
 **Additional plugins subject to GPL licensing**
 
