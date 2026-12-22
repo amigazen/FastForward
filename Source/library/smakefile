@@ -1,0 +1,159 @@
+#
+# Source/library/smakefile - fastforward.library, CLib37x convention.
+#
+# Mirrors the structure of SDK/CLib37x/source/lib_source/smakefile:
+#   - one explicit `SC <file>.c` rule per source for diagnostic clarity
+#   - linker invocation goes through smakefile.wth (the SLINK WITH file)
+#   - SCOPTIONS in this directory carries the per-directory compile flags
+#
+# After link the binary is copied to LIBS: (so the running system picks
+# it up after Avail FLUSH) and to ../LIBS (the project's bench-test
+# location); both copies are conditional and harmless when the targets
+# do not exist on a fresh build.
+#
+
+CC      = sc
+LD      = slink
+
+TARGET  = fastforward.library
+
+# Engine + auto-init objects. StartUp.o carries the LVO trap and FuncTab,
+# LibInit.o the ROMTag, DataTab and L_OpenLibs / L_CloseLibs. The order
+# below matches the FROM line of smakefile.wth so the SegList layout is
+# stable across rebuilds.
+OBJS    = StartUp.o LibInit.o
+OBJS    = $(OBJS) ff_lib.o
+OBJS    = $(OBJS) ff_registry.o
+OBJS    = $(OBJS) ff_loader.o
+OBJS    = $(OBJS) ff_pipeline.o
+OBJS    = $(OBJS) ff_graph.o
+OBJS    = $(OBJS) ff_movie.o
+OBJS    = $(OBJS) ff_clock.o
+OBJS    = $(OBJS) ff_event.o
+OBJS    = $(OBJS) ff_callback_sink.o
+OBJS    = $(OBJS) ff_sniff.o
+OBJS    = $(OBJS) ff_buffer.o
+OBJS    = $(OBJS) ff_pool.o
+OBJS    = $(OBJS) ff_task.o
+OBJS    = $(OBJS) ff_host.o
+OBJS    = $(OBJS) ff_c2p.o
+OBJS    = $(OBJS) ff_video_convert.o
+OBJS    = $(OBJS) ff_ham_enc.o
+OBJS    = $(OBJS) ff_subtitle.o
+OBJS    = $(OBJS) ff_builtin.o
+OBJS    = $(OBJS) ff_probe.o
+OBJS    = $(OBJS) ff_thumbnail.o
+OBJS    = $(OBJS) ff_error.o
+OBJS    = $(OBJS) ff_client.o
+OBJS    = $(OBJS) ff_time.o
+OBJS    = $(OBJS) ff_metadata.o
+OBJS    = $(OBJS) ff_log.o
+
+# Shared engine/plugin headers. Every object depends on them, so a
+# change to a struct layout (library base, FFHost, FFBuffer...) forces a
+# full recompile instead of linking objects built against the old
+# layout (which corrupted memory: RemSemaphore / free list alerts).
+FF_HDRS = /include/fastforward/ff_internal.h /include/libraries/fastforward.h \
+	/include/libraries/ffplugin.h /include/fastforward/ff_log.h
+
+all: $(TARGET)
+
+$(TARGET): $(OBJS) smakefile.wth
+	$(LD) WITH smakefile.wth WITH LIB:utillib.with
+#	-Copy $(TARGET) LIBS:
+#	-Copy $(TARGET) //LIBS
+
+# Per-source rules. SCOPTIONS in this directory provides CPU=68000,
+# OPTIMIZE, NOSTACKCHECK, INCLUDEDIR=/include and so on; we do not
+# repeat them on the command line.
+StartUp.o: StartUp.c $(FF_HDRS)
+	$(CC) StartUp.c
+
+LibInit.o: LibInit.c $(FF_HDRS)
+	$(CC) LibInit.c
+
+ff_lib.o: ff_lib.c $(FF_HDRS)
+	$(CC) ff_lib.c
+
+ff_registry.o: ff_registry.c $(FF_HDRS)
+	$(CC) ff_registry.c
+
+ff_loader.o: ff_loader.c $(FF_HDRS)
+	$(CC) ff_loader.c
+
+ff_pipeline.o: ff_pipeline.c $(FF_HDRS)
+	$(CC) ff_pipeline.c
+
+ff_graph.o: ff_graph.c $(FF_HDRS)
+	$(CC) ff_graph.c
+
+ff_movie.o: ff_movie.c $(FF_HDRS)
+	$(CC) ff_movie.c
+
+ff_clock.o: ff_clock.c $(FF_HDRS)
+	$(CC) ff_clock.c
+
+ff_event.o: ff_event.c $(FF_HDRS)
+	$(CC) ff_event.c
+
+ff_callback_sink.o: ff_callback_sink.c $(FF_HDRS)
+	$(CC) ff_callback_sink.c
+
+ff_sniff.o: ff_sniff.c $(FF_HDRS)
+	$(CC) ff_sniff.c
+
+ff_buffer.o: ff_buffer.c $(FF_HDRS)
+	$(CC) ff_buffer.c
+
+ff_pool.o: ff_pool.c $(FF_HDRS)
+	$(CC) ff_pool.c
+
+ff_task.o: ff_task.c $(FF_HDRS)
+	$(CC) ff_task.c
+
+ff_host.o: ff_host.c $(FF_HDRS)
+	$(CC) ff_host.c
+
+ff_c2p.o: ff_c2p.c $(FF_HDRS)
+	$(CC) ff_c2p.c
+
+ff_video_convert.o: ff_video_convert.c $(FF_HDRS)
+	$(CC) ff_video_convert.c
+
+ff_ham_enc.o: ff_ham_enc.c $(FF_HDRS)
+	$(CC) ff_ham_enc.c
+
+ff_subtitle.o: ff_subtitle.c $(FF_HDRS)
+	$(CC) ff_subtitle.c
+
+ff_builtin.o: ff_builtin.c $(FF_HDRS)
+	$(CC) ff_builtin.c
+
+ff_probe.o: ff_probe.c $(FF_HDRS)
+	$(CC) ff_probe.c
+
+ff_thumbnail.o: ff_thumbnail.c $(FF_HDRS)
+	$(CC) ff_thumbnail.c
+
+ff_error.o: ff_error.c $(FF_HDRS)
+	$(CC) ff_error.c
+
+ff_client.o: ff_client.c $(FF_HDRS)
+	$(CC) ff_client.c
+
+ff_time.o: ff_time.c $(FF_HDRS)
+	$(CC) ff_time.c
+
+ff_metadata.o: ff_metadata.c $(FF_HDRS)
+	$(CC) ff_metadata.c
+
+ff_log.o: ff_log.c $(FF_HDRS)
+	$(CC) ff_log.c
+
+install:
+	Copy $(TARGET) //SYS/Libs/
+
+clean:
+	-Delete force quiet \#?.o
+	-Delete force quiet $(TARGET)
+	-Delete force quiet $(TARGET).info

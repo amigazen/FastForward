@@ -1,0 +1,32 @@
+FROM     StartUp.o
+         LibInit.o
+         ff_lib.o
+         ff_registry.o
+         ff_loader.o
+         ff_pipeline.o
+         ff_graph.o
+         ff_movie.o
+         ff_clock.o
+         ff_event.o
+         ff_callback_sink.o
+         ff_sniff.o
+         ff_buffer.o
+         ff_pool.o
+         ff_task.o
+         ff_host.o
+         ff_c2p.o
+         ff_video_convert.o
+         ff_ham_enc.o
+         ff_subtitle.o
+         ff_builtin.o
+         ff_probe.o
+         ff_thumbnail.o
+         ff_error.o
+         ff_client.o
+         ff_time.o
+         ff_metadata.o
+         ff_log.o
+LIB      LIB:sc.lib LIB:amiga.lib
+SC SD ND
+NODEBUG
+TO       fastforward.library
